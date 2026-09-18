@@ -135,6 +135,11 @@ import { filesystemEnvironment } from "../state/filesystem";
 import { vcsEnvironment } from "../state/vcs";
 import { buildBaseRefChoices, filterBaseRefChoices } from "../lib/baseRefChoices";
 import { createGitDiffFileContentsLoader } from "../lib/diffFileContents";
+import {
+  resolveDiffPanelWorkspace,
+  selectDiffPanelThread,
+  selectDiffPreviewForWorkspace,
+} from "../lib/diffPanelWorkspace";
 
 import { observeIntersection } from "~/lib/observeIntersection";
 import { useReviewFilePatches } from "./diffs/useReviewFilePatches";
@@ -318,7 +323,7 @@ export default function DiffPanel({
   const [openCommitMenu, setOpenCommitMenu] = useState<ReviewBranchCommitsResult | null>(null);
 
   const activeThreadId = threadRef?.threadId ?? null;
-  const serverThread = useQuietThreadShell(threadRef);
+  const serverThread = selectDiffPanelThread(threadRef, useQuietThreadShell(threadRef));
   // A new thread has no server thread yet; its draft names the checkout to diff.
   const draftThread = useComposerDraftStore((store) =>
     threadRef === null && typeof composerDraftTarget === "string"
@@ -340,7 +345,17 @@ export default function DiffPanel({
         }
       : null,
   );
-  const activeCwd = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
+  const activeWorkspace =
+    draftThread &&
+    activeProject?.environmentId === draftThread.environmentId &&
+    activeProject.id === draftThread.projectId
+      ? {
+          environmentId: draftThread.environmentId,
+          threadId: draftThread.threadId,
+          cwd: draftThread.worktreePath ?? activeProject.workspaceRoot,
+        }
+      : resolveDiffPanelWorkspace(threadRef, serverThread, activeProject);
+  const activeCwd = activeWorkspace?.cwd;
   const serverConfig = useAtomValue(
     serverEnvironment.configValueAtom(activeThread?.environmentId ?? null),
   );
@@ -430,6 +445,8 @@ export default function DiffPanel({
   const gitRepository =
     savedGitRepository ?? (threadFolderIsRepo ? null : (gitRepositories[0] ?? null));
   const gitCwd = gitRepositoryResolving ? null : (gitRepository?.cwd ?? activeCwd);
+  const gitWorkspace =
+    activeWorkspace && gitCwd != null ? { ...activeWorkspace, cwd: gitCwd } : null;
   const isGitRepo = threadFolderIsRepo || gitRepository !== null;
   const turnDiffSummaries = useThreadCheckpointSummaries(threadRef);
   const orderedTurnDiffSummaries = turnDiffSummaries.toSorted((left, right) => {
@@ -593,11 +610,11 @@ export default function DiffPanel({
     activeCheckpointDiff.error === null,
   );
   const branchDiffPreviewScopeKey =
-    canReadFiles && isGitSelection && activeThread && gitCwd
+    canReadFiles && isGitSelection && gitWorkspace
       ? JSON.stringify([
-          activeThread.environmentId,
-          panelThreadRef?.threadId ?? null,
-          gitCwd,
+          gitWorkspace.environmentId,
+          gitWorkspace.threadId,
+          gitWorkspace.cwd,
           selectedBaseRef,
           selectedCommitSha,
           selectedGitScope,
@@ -605,9 +622,9 @@ export default function DiffPanel({
         ])
       : null;
   const branchDiffPreviewInput =
-    visible && canReadFiles && isGitSelection && activeThread && gitCwd
+    visible && canReadFiles && isGitSelection && gitWorkspace
       ? {
-          cwd: gitCwd,
+          cwd: gitWorkspace.cwd,
           ...(selectedBaseRef ? { baseRef: selectedBaseRef } : {}),
           ...(selectedCommitSha !== null ? { commitSha: selectedCommitSha } : {}),
           ignoreWhitespace: diffIgnoreWhitespace,
@@ -638,10 +655,10 @@ export default function DiffPanel({
       : branchChangesStatusRevision(gitCwdStatusQuery.data);
   // Read under the workspace mutation id so mutations made while hidden still refetch on show.
   const branchDiffPreviewAtom =
-    branchDiffPreviewInput && activeThread
+    branchDiffPreviewInput && gitWorkspace
       ? revisionedQuery(
           reviewEnvironment.diffPreview({
-            environmentId: activeThread.environmentId,
+            environmentId: gitWorkspace.environmentId,
             input: branchDiffPreviewInput,
           }),
           canRefreshGitDiff ? workspaceMutationId : undefined,
@@ -652,7 +669,7 @@ export default function DiffPanel({
   // Keep the last loaded preview for this scope while hidden so AnnotatableCodeView stays mounted.
   const preview = useRetainedScopedValue(
     branchDiffPreviewScopeKey,
-    branchDiffPreview.data,
+    selectDiffPreviewForWorkspace(gitWorkspace, branchDiffPreview.data),
     branchDiffPreview.error === null,
   );
   const previewDataUpdatedAt =

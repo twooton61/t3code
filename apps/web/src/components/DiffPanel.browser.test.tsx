@@ -77,7 +77,11 @@ vi.mock("~/state/vcs", () => ({
 }));
 vi.mock("~/state/entities", () => ({
   useQuietThreadShell: () => state.thread,
-  useProject: () => state.project,
+  useProject: () => ({
+    ...state.project,
+    environmentId: state.thread?.environmentId,
+    id: state.thread?.projectId,
+  }),
   useThreadCheckpointSummaries: () => state.checkpoints,
   useQuietThreadVisibleTurnItems: () => [],
   useQuietThreadProjection: () => null,
@@ -296,7 +300,7 @@ it.each([
 ])("opens a selected repository's changed file at $repository", async ({ repository, surface }) => {
   using context = setup(null);
   const path = "notes.txt";
-  const metadata = preview();
+  const metadata = { ...preview(), cwd: repository };
   const source = {
     ...metadata.sources[0]!,
     kind: "working-tree" as const,
