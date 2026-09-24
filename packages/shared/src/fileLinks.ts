@@ -267,7 +267,11 @@ export function fileLinkLabelParts(label: string): Array<{ start: number; end: n
   const lines = / · L(\d+)(?:–(\d+)|:C\d+)?$/.exec(label);
   const head = lines ? label.slice(0, lines.index) : label;
   const folder = head.indexOf(" · ");
-  const parts = [{ start: 0, end: folder === -1 ? head.length : folder }];
+  const name = folder === -1 ? head : head.slice(0, folder);
+  // Chips may show a workspace path; only its last segment is spoken.
+  const parts = [
+    { start: Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\")) + 1, end: name.length },
+  ];
   let at = (lines?.index ?? 0) + " · L".length;
   for (const line of lines?.slice(1) ?? []) {
     if (!line) continue;

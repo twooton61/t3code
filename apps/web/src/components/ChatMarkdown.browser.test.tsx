@@ -781,6 +781,21 @@ describe("ChatMarkdown workspace file opens", () => {
   });
 });
 
+describe("ChatMarkdown file link labels", () => {
+  it("shows workspace-relative paths instead of ambiguous basenames", async () => {
+    setup();
+    await using screen = await renderText(
+      "[/tmp/project/src/index.ts](/tmp/project/src/index.ts) and [/tmp/project/test/index.ts](/tmp/project/test/index.ts)",
+    );
+
+    expect(
+      [...screen.container.querySelectorAll(".chat-markdown-file-link")].map((chip) =>
+        chip.textContent?.trim(),
+      ),
+    ).toEqual(["project/src/index.ts", "project/test/index.ts"]);
+  });
+});
+
 describe("ChatMarkdown model mentions", () => {
   it("renders a model mention in a table cell as a chip, as in a paragraph", async () => {
     setup();
