@@ -255,6 +255,8 @@ import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import {
   joinableGroups,
@@ -526,15 +528,17 @@ function useSidebarThreads(input: {
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
   const [showAllFolderKeys, setShowAllFolderKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [settledSearchQuery, setSettledSearchQuery] = useState("");
+  const settledTailScopeKey = `${projectScopeKey ?? ""}\0${settledSearchQuery.trim()}`;
   const [settledTail, setSettledTail] = useState({
-    scopeKey: projectScopeKey,
+    scopeKey: settledTailScopeKey,
     count: THREAD_LIST_SETTLED_INITIAL_COUNT,
   });
-  if (settledTail.scopeKey !== projectScopeKey) {
-    setSettledTail({ scopeKey: projectScopeKey, count: THREAD_LIST_SETTLED_INITIAL_COUNT });
+  if (settledTail.scopeKey !== settledTailScopeKey) {
+    setSettledTail({ scopeKey: settledTailScopeKey, count: THREAD_LIST_SETTLED_INITIAL_COUNT });
   }
   const settledVisibleCount =
-    settledTail.scopeKey === projectScopeKey
+    settledTail.scopeKey === settledTailScopeKey
       ? settledTail.count
       : THREAD_LIST_SETTLED_INITIAL_COUNT;
 
@@ -552,27 +556,42 @@ function useSidebarThreads(input: {
 
   const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
     partition;
+  const isSearchingSettled = settledShelfExpanded && settledSearchQuery.trim().length > 0;
+  const settledSearchScopes = resolveOlderSettledScopes({ environmentIds: useConnectedEnvironmentIds(), scopedProjectKeys });
+  const settledSearch = useThreadSearch(
+    settledSearchScopes.map((scope) => scope.environmentId),
+    settledShelfExpanded ? settledSearchQuery : "",
+    {
+      titlesOnly: true,
+      ...(scopedProjectKeys === null
+        ? {}
+        : { projectIds: settledSearchScopes.flatMap((scope) => scope.projectIds ?? []) }),
+    },
+  );
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: resolveOlderSettledScopes({
       environmentIds: [...serverConfigs.keys()],
       scopedProjectKeys,
     }),
-    expanded: settledShelfExpanded,
+    expanded: settledShelfExpanded && !isSearchingSettled,
     visibleCount: settledVisibleCount,
   });
+  const matchedSettledThreads = isSearchingSettled
+    ? searchThreadList(settledThreads, settledSearchQuery).titleMatches
+    : settledThreads;
   const shelves = deriveThreadListShelves({
     workingThreads,
     snoozedThreads,
-    settledThreads,
+    settledThreads: matchedSettledThreads,
     workingShelfExpanded,
     snoozedShelfExpanded,
     settledShelfExpanded,
     workingRouteThreadKey: routeRowThreadKey,
-    parkedRouteThreadKey: shelfRouteThreadKey,
+    parkedRouteThreadKey: isSearchingSettled ? null : shelfRouteThreadKey,
     settledLimit: settledVisibleCount,
-    isListedSettled: olderSettledShelf.isListed,
-    unloadedSettledCount: olderSettledShelf.unloadedCount(partition.visibleThreads),
+    isListedSettled: isSearchingSettled ? undefined : olderSettledShelf.isListed,
+    unloadedSettledCount: isSearchingSettled ? 0 : olderSettledShelf.unloadedCount(partition.visibleThreads),
   });
   useOlderSettledShelfGrowth(olderSettledShelf, shelves.listedSettledThreads);
   const {
@@ -641,6 +660,10 @@ function useSidebarThreads(input: {
     settledVisibleCount,
     settledCount,
     olderSettledShelf,
+    settledSearchQuery,
+    setSettledSearchQuery,
+    isSearchingSettled,
+    settledSearchPending: settledSearch.isPending,
     hiddenSettledCount,
     showMoreSettled: () =>
       setSettledTail((current) => ({
@@ -1358,6 +1381,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settledCount,
     olderSettledShelf,
     hiddenSettledCount,
+    settledSearchQuery,
+    setSettledSearchQuery,
+    isSearchingSettled,
+    settledSearchPending,
     showMoreSettled,
     settledShelfExpanded,
     toggleSettledShelf,
@@ -4103,6 +4130,56 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               }}
                             />,
                           );
+                          if (settledShelfExpanded) {
+                            items.push(
+                              <li
+                                key="settled-search"
+                                className="list-none px-2 py-1"
+                                data-thread-selection-safe
+                              >
+                                <div className="flex items-center gap-1">
+                                  <Input
+                                    size="compact"
+                                    type="search"
+                                    aria-label={gt`Search settled threads`}
+                                    placeholder={gt`Search settled threads…`}
+                                    value={settledSearchQuery}
+                                    onChange={(event) =>
+                                      setSettledSearchQuery(event.currentTarget.value)
+                                    }
+                                    onKeyDown={(event) => {
+                                      event.stopPropagation();
+                                      if (event.key === "Escape") {
+                                        event.preventDefault();
+                                        setSettledSearchQuery("");
+                                      }
+                                    }}
+                                  />
+                                  {isSearchingSettled ? (
+                                    <Button
+                                      variant="ghost-muted"
+                                      size="compact"
+                                      aria-label={gt`Clear settled thread search`}
+                                      onClick={() => setSettledSearchQuery("")}
+                                    >
+                                      <T>Clear</T>
+                                    </Button>
+                                  ) : null}
+                                </div>
+                                {isSearchingSettled &&
+                                (settledSearchPending || renderedSettledThreads.length === 0) ? (
+                                  <div
+                                    role="status"
+                                    className="px-1 py-2 text-xs text-sidebar-muted-foreground"
+                                  >
+                                    {settledSearchPending
+                                      ? gt`Searching…`
+                                      : gt`No settled threads found`}
+                                  </div>
+                                ) : null}
+                              </li>,
+                            );
+                          }
                           break;
                         case "settled-placeholder":
                           items.push(

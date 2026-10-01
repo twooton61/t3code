@@ -9,6 +9,7 @@ import {
   type PersistedUiState,
   persistState,
   reorderProjects,
+  setSidebarProjectScopeKeys,
   type UiState,
 } from "./uiStateStore";
 
@@ -89,6 +90,26 @@ describe("parsePersistedState", () => {
       sidebarProjectScopeKeys: [],
       pullRequestMergeMethod: "merge",
     });
+  });
+
+  it("stores multiple sidebar project scopes and normalizes them", () => {
+    const scoped = setSidebarProjectScopeKeys(makeUiState(), ["t3code", "dotfiles"]);
+
+    expect(scoped.sidebarProjectScopeKeys).toEqual(["t3code", "dotfiles"]);
+    expect(setSidebarProjectScopeKeys(scoped, ["t3code", "dotfiles"])).toBe(scoped);
+    expect(
+      setSidebarProjectScopeKeys(scoped, ["", "t3code", "t3code"]).sidebarProjectScopeKeys,
+    ).toEqual(["t3code"]);
+    expect(setSidebarProjectScopeKeys(scoped, []).sidebarProjectScopeKeys).toEqual([]);
+  });
+
+  it("migrates a legacy single-project sidebar scope", () => {
+    expect(
+      parsePersistedState({ sidebarProjectScopeKey: "t3code" }).sidebarProjectScopeKeys,
+    ).toEqual(["t3code"]);
+    expect(parsePersistedState({ sidebarProjectScopeKey: null }).sidebarProjectScopeKeys).toEqual(
+      [],
+    );
   });
 });
 

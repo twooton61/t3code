@@ -1239,6 +1239,17 @@ export function pullRequestMatchesSearchQuery(
 
 export const ADD_PROJECT_SCOPE_ITEM_VALUE = "add-project";
 
+/** Maps the project picker's multi-select value to scope keys. Picking
+    "All projects" while scoped clears the scope; picking a project while
+    unscoped replaces the "All projects" row instead of joining it. */
+export function resolveSidebarProjectScopeSelectionKeys(input: {
+  previousKeys: readonly string[];
+  selectedValues: readonly string[];
+}): string[] {
+  if (input.previousKeys.length > 0 && input.selectedValues.includes("all")) return [];
+  return input.selectedValues.filter((value) => value !== "all");
+}
+
 interface SidebarProjectScopeMenuState {
   readonly open: boolean;
   readonly query: string;

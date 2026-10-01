@@ -6,11 +6,10 @@ import type {
   ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { CheckIcon, FolderIcon, FolderPlusIcon, SettingsIcon } from "lucide-react";
+import { FolderIcon, FolderPlusIcon, SettingsIcon } from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
-  type ReactNode,
   useReducer,
   useRef,
   useState,
@@ -25,7 +24,11 @@ import { ProjectRowActions } from "../ProjectComboboxRow";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
-import { ADD_PROJECT_SCOPE_ITEM_VALUE, reduceSidebarProjectScopeMenuState } from "../Sidebar.logic";
+import {
+  ADD_PROJECT_SCOPE_ITEM_VALUE,
+  reduceSidebarProjectScopeMenuState,
+  resolveSidebarProjectScopeSelectionKeys,
+} from "../Sidebar.logic";
 import { useVirtualizedCombobox, VirtualizedComboboxList } from "../VirtualizedComboboxList";
 import { Button } from "../ui/button";
 import {
@@ -42,26 +45,9 @@ import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 const ALL_PROJECTS_SCOPE_VALUE = "all";
 
 const EMPTY_PROJECT_GROUP_MAP: ReadonlyMap<string, SidebarProjectSnapshot> = new Map();
-const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 
 function identityKey(value: string) {
   return value;
-}
-
-function ProjectScopeRowIcon(props: {
-  readonly isSelected: boolean;
-  readonly children: ReactNode;
-}) {
-  return (
-    <span className="relative flex shrink-0">
-      {props.children}
-      {props.isSelected ? (
-        <span className="pointer-events-none absolute -right-1 -bottom-1 grid size-3 place-items-center rounded-full bg-primary ring-2 ring-popover">
-          <CheckIcon className="size-2 text-primary-foreground" strokeWidth={4} aria-hidden />
-        </span>
-      ) : null}
-    </span>
-  );
 }
 
 export interface SidebarProjectScopeMenuProps {
@@ -122,15 +108,8 @@ export function SidebarProjectScopeMenu({
   // Pinning from a row keeps rows in place while the menu is open.
   const orderedKeys = useOrderWhileOpen(baseKeys, identityKey, hasPopupContent);
 
-  const projectScopeKeySet: ReadonlySet<string> = hasPopupContent
-    ? new Set(projectScopeKeys)
-    : EMPTY_STRING_SET;
-
-  const selectedKey =
-    projectScopeKeys.length > 1
-      ? null
-      : (orderedKeys.find((key) => key === (projectScopeKeys[0] ?? ALL_PROJECTS_SCOPE_VALUE)) ??
-        ALL_PROJECTS_SCOPE_VALUE);
+  const scopedKeys = orderedKeys.filter((key) => projectScopeKeys.includes(key));
+  const selectedKeys = scopedKeys.length > 0 ? scopedKeys : [ALL_PROJECTS_SCOPE_VALUE];
 
   const initialSelectedIndex =
     hasPopupContent && projectScopeKeys.length > 0 ? orderedKeys.indexOf(projectScopeKeys[0]!) : -1;
@@ -172,19 +151,6 @@ export function SidebarProjectScopeMenu({
     onOpenProjectSettings(projectGroup);
   };
 
-  const commitKeySelection = (key: string) => {
-    if (key === ADD_PROJECT_SCOPE_ITEM_VALUE) {
-      dispatchMenu({ type: "open-changed", open: false });
-      onOpenAddProject();
-      return;
-    }
-    if (key === ALL_PROJECTS_SCOPE_VALUE) {
-      onSetProjectScopeKeys([]);
-    } else {
-      onSetProjectScopeKeys([key]);
-    }
-  };
-
   const listExtraData = {
     projectScopeKeys,
     showProjectEnvironments,
@@ -196,6 +162,7 @@ export function SidebarProjectScopeMenu({
 
   return (
     <Combobox
+      multiple
       items={orderedKeys}
       filteredItems={filteredKeys}
       autoHighlight
@@ -217,25 +184,23 @@ export function SidebarProjectScopeMenu({
       onItemHighlighted={(key, eventDetails) => {
         combobox.onItemHighlighted(menuState.open, key, eventDetails);
       }}
-      value={selectedKey}
-      onValueChange={(key, eventDetails) => {
+      value={selectedKeys}
+      onValueChange={(keys) => {
         if (suppressNextScopeChangeRef.current) {
           suppressNextScopeChangeRef.current = false;
           return;
         }
-        if (!key) return;
-        if (
-          key !== ADD_PROJECT_SCOPE_ITEM_VALUE &&
-          key !== ALL_PROJECTS_SCOPE_VALUE &&
-          eventDetails.event instanceof MouseEvent &&
-          eventDetails.event.shiftKey
-        ) {
-          // Canceling skips Base UI's commit, which would freeze the search query, and its close.
-          eventDetails.cancel();
-          onToggleProjectScopeKey(key);
+        if (keys.includes(ADD_PROJECT_SCOPE_ITEM_VALUE)) {
+          dispatchMenu({ type: "open-changed", open: false });
+          onOpenAddProject();
           return;
         }
-        commitKeySelection(key);
+        onSetProjectScopeKeys(
+          resolveSidebarProjectScopeSelectionKeys({
+            previousKeys: projectScopeKeys,
+            selectedValues: keys,
+          }),
+        );
       }}
     >
       <ComboboxTrigger
@@ -361,36 +326,28 @@ export function SidebarProjectScopeMenu({
               );
             }
             const project = projectGroupByScopeKey.get(key) ?? null;
-            const isSelected = project
-              ? projectScopeKeySet.has(key)
-              : projectScopeKeys.length === 0;
             return (
               <ComboboxItem
                 key={key}
                 index={index}
                 aria-posinset={index + 1}
                 aria-setsize={filteredKeys.length}
-                hideIndicator
+                indicator="checkbox"
                 value={key}
-                aria-selected={isSelected}
-                // The icon badge marks selection; Base UI's single value would shade one row.
-                data-selected={undefined}
                 onContextMenu={(event) => {
                   if (project) handleProjectSettings(event, project);
                 }}
               >
-                <ProjectScopeRowIcon isSelected={isSelected}>
-                  {project ? (
-                    <ProjectFavicon
-                      project={project}
-                      fallbackProjects={groupIconFallbacks(project.memberProjects, project)}
-                      className="size-4 shrink-0"
-                      defer
-                    />
-                  ) : (
-                    <FolderIcon className="size-4 shrink-0" />
-                  )}
-                </ProjectScopeRowIcon>
+                {project ? (
+                  <ProjectFavicon
+                    project={project}
+                    fallbackProjects={groupIconFallbacks(project.memberProjects, project)}
+                    className="size-4 shrink-0"
+                    defer
+                  />
+                ) : (
+                  <FolderIcon className="size-4 shrink-0" />
+                )}
                 <span
                   className="min-w-0 truncate text-sm"
                   dir={project ? textDirection(label) : undefined}

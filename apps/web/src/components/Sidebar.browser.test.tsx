@@ -438,10 +438,14 @@ describe("sidebar render isolation", () => {
     await expect.element(page.getByText("project-095")).toBeVisible();
     expect(rowRenders() - beforeSearch, "searching projects re-rendered thread rows").toBe(0);
     await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
+        "local:/projects/project-095",
+      ]),
+    );
+    // The picker is multi-select, so it stays open until dismissed.
+    await userEvent.keyboard("{Escape}");
     await expect.element(searchInput).not.toBeInTheDocument();
-    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
-      "local:/projects/project-095",
-    ]);
 
     vi.mocked(projectFaviconUrlAtom).mockClear();
     await userEvent.click(screen.getByRole("combobox", { name: "Projects: project-095" }));
