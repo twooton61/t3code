@@ -731,6 +731,12 @@ export const make = Effect.gen(function* () {
         if (Option.isSome(ElectronShell.parseSafeExternalUrl(params.linkURL))) {
           menuTemplate.push(
             {
+              label: m(msg("Open in External Browser")),
+              click: () => {
+                void runPromise(electronShell.openExternal(params.linkURL));
+              },
+            },
+            {
               label: m(msg("Copy Link")),
               click: () => {
                 void runPromise(electronShell.copyText(params.linkURL));
