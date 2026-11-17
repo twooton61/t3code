@@ -745,6 +745,8 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.tag.set":
     case "thread.group.set":
     case "thread.tool-overrides.set":
+    case "thread.nest.set":
+    case "thread.notifications.set":
     case "thread.visit":
     case "thread.mark-unread":
     case "thread.metadata.update":
@@ -4490,6 +4492,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { delegatedFrom: command.delegatedFrom }),
       ...(command.workflowRun === undefined ? {} : { workflowRun: command.workflowRun }),
+      ...(command.nestedUnderThreadId === undefined
+        ? {}
+        : { nestedUnderThreadId: command.nestedUnderThreadId }),
       lineage: {
         parentThreadId: null,
         relationshipToParent: null,
@@ -4831,6 +4836,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.tag.set"
           | "thread.group.set"
           | "thread.tool-overrides.set"
+          | "thread.nest.set"
+          | "thread.notifications.set"
           | "thread.active.reorder"
           | "thread.mark-unread"
           | "thread.metadata.update"
@@ -4978,6 +4985,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandType: command.type,
           cause: `Thread ${command.threadId} is no longer empty.`,
         });
+    }
+    if (command.type === "thread.nest.set" && command.parentThreadId !== null) {
+      const parentThreadId = command.parentThreadId;
+      const rejectNest = (cause: string) =>
+        new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause,
+        });
+      if (parentThreadId === command.threadId) {
+        return yield* rejectNest(`Thread ${command.threadId} cannot nest under itself.`);
+      }
+      const parent = yield* projectionStore
+        .getThread(parentThreadId)
+        .pipe(Effect.mapError(() => rejectNest(`Thread ${parentThreadId} was not found.`)));
+      if (parent.deletedAt !== null) {
+        return yield* rejectNest(`Thread ${parentThreadId} was not found.`);
+      }
+      // Any project may hold the parent, but the chain must not loop back to this thread.
+      const seen = new Set<ThreadId>([parentThreadId]);
+      let ancestorId = parent.nestedUnderThreadId ?? null;
+      while (ancestorId !== null && !seen.has(ancestorId)) {
+        if (ancestorId === command.threadId) {
+          return yield* rejectNest(
+            `Thread ${command.threadId} cannot nest under its own nested thread.`,
+          );
+        }
+        seen.add(ancestorId);
+        const ancestor = yield* projectionStore
+          .getThread(ancestorId)
+          .pipe(Effect.orElseSucceed(() => null));
+        ancestorId = ancestor?.nestedUnderThreadId ?? null;
+      }
     }
     if (command.type === "thread.archive" && thread.archivedAt !== null) {
       return yield* new OrchestratorDispatchError({
@@ -5678,6 +5718,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : current.filter((tag) => tag !== command.tag),
           };
         }
+        case "thread.nest.set":
+          return { ...thread, nestedUnderThreadId: command.parentThreadId };
+        case "thread.notifications.set":
+          return { ...thread, notifications: command.notifications };
         case "thread.mark-unread": {
           // Retire the wake before rewinding the visit, preserving its settlement timer.
           const snoozeExpired =
@@ -6210,6 +6254,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.tags-updated" as const;
         case "thread.tool-overrides.set":
           return "thread.tool-overrides-updated" as const;
+        case "thread.nest.set":
+          return "thread.nesting-updated" as const;
+        case "thread.notifications.set":
+          return "thread.notifications-updated" as const;
         case "thread.mark-unread":
           return "thread.marked-unread" as const;
         case "thread.workspace.move":
@@ -18054,6 +18102,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.tag.set":
       case "thread.group.set":
       case "thread.tool-overrides.set":
+      case "thread.nest.set":
+      case "thread.notifications.set":
       case "thread.mark-unread":
       case "thread.pull-request.link":
       case "thread.pull-request.unlink":

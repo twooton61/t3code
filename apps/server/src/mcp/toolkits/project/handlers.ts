@@ -59,6 +59,7 @@ import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
 import {
   loadCaller,
+  nestingParentOf,
   newCommandId,
   readCaller,
   resolveProjectId,
@@ -585,6 +586,8 @@ const launchesThread = McpToolAccess.startsThreads(
           )?.supportedRuntimeModes,
         });
       }
+      const nestedUnderThreadId =
+        caller === undefined ? undefined : nestingParentOf(caller, projectId);
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
         threadId,
@@ -619,6 +622,7 @@ const launchesThread = McpToolAccess.startsThreads(
         ...(linkOrigin === undefined || input.workflowRun === undefined
           ? {}
           : { workflowRun: input.workflowRun }),
+        ...(nestedUnderThreadId === undefined ? {} : { nestedUnderThreadId }),
       }).pipe(
         Effect.mapError((error) => {
           if (error._tag === "AttachmentClaimError") {

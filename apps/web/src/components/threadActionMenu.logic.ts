@@ -17,6 +17,12 @@ export type ThreadActionMenuId =
   | "auto-settle"
   | "auto-settle:enabled"
   | "auto-settle:disabled"
+  | "notifications"
+  | "notifications:on"
+  | "notifications:off"
+  | "nest"
+  | `nest:${string}`
+  | "unnest"
   | "snooze"
   | `snooze:${string}`
   | "unsnooze"
@@ -118,6 +124,7 @@ export interface ThreadActionMenuState {
   readonly isPinned: boolean;
   readonly isSettled: boolean;
   readonly autoSettleEnabled: boolean;
+  readonly notificationsOn: boolean;
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
   readonly isRegeneratingTitle: boolean;
@@ -128,6 +135,7 @@ export interface ThreadActionMenuState {
   readonly supports: {
     readonly settlement: boolean;
     readonly autoSettleOptOut: boolean;
+    readonly notificationsToggle: boolean;
     readonly snooze: boolean;
     readonly pinning: boolean;
     readonly titleRegeneration: boolean;
@@ -142,6 +150,13 @@ export interface ThreadActionMenuState {
   readonly canTurnIntoProject?: boolean;
   /** Only for the open thread's menu: elsewhere these shortcuts would act on another thread. */
   readonly shortcutLabel?: (command: KeybindingCommand) => string | null;
+  /** Sidebar grouping: threads this one can nest under, and whether it is nested now. */
+  readonly nesting?: {
+    readonly parents: ReadonlyArray<{ readonly id: string; readonly title: string }>;
+    readonly isNested: boolean;
+    /** Its parent when the sidebar draws it at the top level, so unnesting names it. */
+    readonly hiddenParentTitle?: string;
+  };
 }
 
 /**
@@ -414,8 +429,51 @@ export function buildSidebarThreadMenuItems(
     ...(state.hasCompletedRun && !state.isRunning
       ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")) }]
       : []),
+    ...(state.supports.notificationsToggle
+      ? [
+          {
+            id: "notifications" as const,
+            label: resolve(msg("Notifications")),
+            children: [
+              {
+                id: "notifications:on" as const,
+                label: resolve(msg({ context: "thread notifications" })`On`),
+                checked: state.notificationsOn,
+              },
+              {
+                id: "notifications:off" as const,
+                label: resolve(msg({ context: "thread notifications" })`Off`),
+                checked: !state.notificationsOn,
+              },
+            ],
+          },
+        ]
+      : []),
   ];
   const organize: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
+    ...(state.nesting && state.nesting.parents.length > 0
+      ? [
+          {
+            id: "nest" as const,
+            label: resolve(msg("Nest under")),
+            children: state.nesting.parents.map((parent) => ({
+              id: `nest:${parent.id}` as const,
+              label: parent.title,
+            })),
+          },
+        ]
+      : []),
+    ...(state.nesting?.isNested
+      ? [
+          {
+            id: "unnest" as const,
+            label:
+              state.nesting.hiddenParentTitle === undefined
+                ? resolve(msg("Move to top level"))
+                : resolve(msg`Unnest from “${{ title: state.nesting.hiddenParentTitle }}”`),
+          },
+        ]
+      : []),
     ...(state.grouped !== undefined
       ? [
           {
@@ -675,6 +733,52 @@ export function buildThreadActionMenuItems(
                 checked: !state.autoSettleEnabled,
               },
             ],
+          },
+        ]
+      : []),
+    ...(state.supports.notificationsToggle
+      ? [
+          {
+            id: "notifications" as const,
+            label: resolve(msg("Notifications")),
+            icon: "bell",
+            children: [
+              {
+                id: "notifications:on" as const,
+                label: resolve(msg({ context: "thread notifications" })`On`),
+                checked: state.notificationsOn,
+              },
+              {
+                id: "notifications:off" as const,
+                label: resolve(msg({ context: "thread notifications" })`Off`),
+                checked: !state.notificationsOn,
+              },
+            ],
+          },
+        ]
+      : []),
+    ...(state.nesting && state.nesting.parents.length > 0
+      ? [
+          {
+            id: "nest" as const,
+            label: resolve(msg("Nest under")),
+            icon: "corner-down-right",
+            children: state.nesting.parents.map((parent) => ({
+              id: `nest:${parent.id}` as const,
+              label: parent.title,
+            })),
+          },
+        ]
+      : []),
+    ...(state.nesting?.isNested
+      ? [
+          {
+            id: "unnest" as const,
+            label:
+              state.nesting.hiddenParentTitle === undefined
+                ? resolve(msg("Move to top level"))
+                : resolve(msg`Unnest from “${{ title: state.nesting.hiddenParentTitle }}”`),
+            icon: "corner-left-up",
           },
         ]
       : []),

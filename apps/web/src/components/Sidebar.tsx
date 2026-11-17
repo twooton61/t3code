@@ -51,6 +51,15 @@ import {
 import { activeSortKeys, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
 import {
+  collapseNestedGroups,
+  groupNestedThreads,
+  type NestedGroup,
+  nestedRowKey,
+  nestedRowKeys,
+  nestingMenuState,
+  splitPinnedFollowers,
+} from "@t3tools/client-runtime/state/thread-nesting";
+import {
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
   nextShownOrder,
@@ -75,7 +84,7 @@ import {
   type ContextMenuSource,
   type ScopedThreadRef,
   type ThreadGroup,
-  type ThreadId,
+  ThreadId,
 } from "@t3tools/contracts";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
@@ -222,6 +231,7 @@ import {
   shouldNavigateAfterThreadPark,
   sidebarListItemId,
   sidebarThreadKeyAtY,
+  sidebarThreadKeyUnderY,
   useSnoozeWakeClock,
   threadShortcutContext,
   useThreadJumpHintsVisible,
@@ -231,8 +241,11 @@ import {
 import {
   createSidebarCollisionDetection,
   createSidebarSortingStrategy,
+  resolveSidebarNestDrag,
   restrictBelowSidebarLabel,
   restrictCarriedRowsToScrollContent,
+  sameSidebarNestDrag,
+  type SidebarNestDrag,
 } from "./Sidebar.drag";
 import { SidebarPointerSensor } from "./Sidebar.pointer";
 import { createSidebarListMotion } from "./Sidebar.motion";
@@ -405,6 +418,10 @@ const REVEAL_ROW_CLASS_NAME =
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
+const COLLAPSED_NEST_PARENTS_KEY = "t3code:sidebar:collapsed-nest-parents";
+const COLLAPSED_NEST_PARENTS_LIMIT = 200;
+const COLLAPSED_NEST_PARENTS_SCHEMA = Schema.Array(Schema.String);
+const EMPTY_KEYS: readonly string[] = [];
 
 const inboxReturns = createInboxReturnTracker();
 
@@ -524,6 +541,11 @@ function useSidebarThreads(input: {
     false,
     Schema.Boolean,
   );
+  const [collapsedNestParents, setCollapsedNestParents] = useLocalStorage(
+    COLLAPSED_NEST_PARENTS_KEY,
+    EMPTY_KEYS,
+    COLLAPSED_NEST_PARENTS_SCHEMA,
+  );
   // Shared with the old per-project sidebar, so folders keep their open state.
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
@@ -554,10 +576,26 @@ function useSidebarThreads(input: {
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
-  const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
-    partition;
+  const { workingThreads, snoozedThreads, settledThreads } = partition;
+  const collapsedNestKeys = new Set(collapsedNestParents);
+  const nestGroups = new Map<string, NestedGroup<EnvironmentThreadShell>>();
+  // A collapsed parent still shows the open thread.
+  const collapseNests = (rows: readonly EnvironmentThreadShell[]) => {
+    const result = collapseNestedGroups(
+      rows,
+      collapsedNestKeys,
+      (row) => threadShellKey(row) === routeRowThreadKey,
+    );
+    for (const [key, group] of result.groups) nestGroups.set(key, group);
+    return result.rows;
+  };
+  const pinnedThreads = collapseNests(partition.pinnedThreads);
+  const activeThreads = collapseNests(partition.activeThreads);
   const isSearchingSettled = settledShelfExpanded && settledSearchQuery.trim().length > 0;
-  const settledSearchScopes = resolveOlderSettledScopes({ environmentIds: useConnectedEnvironmentIds(), scopedProjectKeys });
+  const settledSearchScopes = resolveOlderSettledScopes({
+    environmentIds: useConnectedEnvironmentIds(),
+    scopedProjectKeys,
+  });
   const settledSearch = useThreadSearch(
     settledSearchScopes.map((scope) => scope.environmentId),
     settledShelfExpanded ? settledSearchQuery : "",
@@ -590,17 +628,16 @@ function useSidebarThreads(input: {
     workingRouteThreadKey: routeRowThreadKey,
     parkedRouteThreadKey: isSearchingSettled ? null : shelfRouteThreadKey,
     settledLimit: settledVisibleCount,
-    isListedSettled: isSearchingSettled ? undefined : olderSettledShelf.isListed,
-    unloadedSettledCount: isSearchingSettled ? 0 : olderSettledShelf.unloadedCount(partition.visibleThreads),
+    ...(!isSearchingSettled && { isListedSettled: olderSettledShelf.isListed }),
+    unloadedSettledCount: isSearchingSettled
+      ? 0
+      : olderSettledShelf.unloadedCount(partition.visibleThreads),
   });
   useOlderSettledShelfGrowth(olderSettledShelf, shelves.listedSettledThreads);
-  const {
-    settledCount,
-    hiddenSettledCount,
-    renderedSettledThreads,
-    visibleSnoozedThreads,
-    visibleWorkingThreads,
-  } = shelves;
+  const { settledCount, hiddenSettledCount } = shelves;
+  const renderedSettledThreads = collapseNests(shelves.renderedSettledThreads);
+  const visibleSnoozedThreads = collapseNests(shelves.visibleSnoozedThreads);
+  const visibleWorkingThreads = collapseNests(shelves.visibleWorkingThreads);
   const projectFolders =
     folderGroups === null
       ? null
@@ -639,8 +676,8 @@ function useSidebarThreads(input: {
   ];
   const sectionByThreadKey = new Map<string, SidebarSection>();
   for (const [list, section] of [
-    [pinnedThreads, "pinned"],
-    [activeThreads, "active"],
+    [partition.pinnedThreads, "pinned"],
+    [partition.activeThreads, "active"],
     [workingThreads, "working"],
     [snoozedThreads, "snoozed"],
     [settledThreads, "settled"],
@@ -650,9 +687,12 @@ function useSidebarThreads(input: {
   return {
     ...partition,
     threads,
+    workingShelfEnabled,
+    pinnedThreads,
+    activeThreads,
     searchableThreads: [
-      ...pinnedThreads,
-      ...activeThreads,
+      ...partition.pinnedThreads,
+      ...partition.activeThreads,
       ...workingThreads,
       ...snoozedThreads,
       ...settledThreads,
@@ -676,6 +716,16 @@ function useSidebarThreads(input: {
     toggleSnoozedShelf: () => setSnoozedShelfExpanded((value) => !value),
     workingShelfExpanded,
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
+    nestGroups,
+    collapsedNestKeys,
+    toggleNestGroup: (thread: Parameters<typeof nestedRowKey>[0]) => {
+      const key = nestedRowKey(thread);
+      setCollapsedNestParents((keys) =>
+        keys.includes(key)
+          ? keys.filter((existing) => existing !== key)
+          : [...keys, key].slice(-COLLAPSED_NEST_PARENTS_LIMIT),
+      );
+    },
     projectFolders,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
@@ -695,7 +745,9 @@ function useSidebarThreads(input: {
     settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
     snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
     sectionByThreadKey,
-    pinnedKeys: pinnedThreads.map(threadShellKey),
+    pinnedKeys: pinnedThreads
+      .map(threadShellKey)
+      .filter((key) => !partition.pinFollowerKeys.has(key)),
     activeKeys: activeThreads.map(threadShellKey),
     pinnedKeysById: new Map(
       threads.map((thread) => [threadShellKey(thread), thread.pinOrderKey ?? null] as const),
@@ -787,27 +839,41 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     serverConfigs,
     connectedEnvironmentIds: input.connectedEnvironmentIds,
   });
+  const { followers, rest: sortedActive } = splitPinnedFollowers(
+    partition.pinnedThreads,
+    partition.activeThreads,
+  );
+  const pinFollowerKeys = new Set(followers.map(threadShellKey));
   return {
-    pinnedThreads:
-      optimisticDrop?.section !== "pinned" || optimisticDrop.order === null
+    pinnedThreads: groupNestedThreads([
+      ...(optimisticDrop?.section !== "pinned" || optimisticDrop.order === null
         ? partition.pinnedThreads
         : orderItemsByPreferredIds({
             items: partition.pinnedThreads,
             preferredIds: optimisticDrop.order,
             getId: threadShellKey,
-          }),
-    draggableThreadKeys,
-    activeThreads:
+          })),
+      ...followers,
+    ]),
+    pinFollowerKeys,
+    // Followers only drag sideways to nest or un-nest; they never reorder.
+    nestDraggableThreadKeys: draggableThreadKeys,
+    draggableThreadKeys:
+      pinFollowerKeys.size === 0
+        ? draggableThreadKeys
+        : new Set([...draggableThreadKeys].filter((key) => !pinFollowerKeys.has(key))),
+    activeThreads: groupNestedThreads(
       optimisticDrop?.section !== "active" || optimisticDrop.order === null
-        ? partition.activeThreads
+        ? sortedActive
         : orderItemsByPreferredIds({
-            items: partition.activeThreads,
+            items: sortedActive,
             preferredIds: optimisticDrop.order,
             getId: threadShellKey,
           }),
-    workingThreads: partition.workingThreads,
-    snoozedThreads: partition.snoozedThreads,
-    settledThreads: partition.settledThreads,
+    ),
+    workingThreads: groupNestedThreads(partition.workingThreads),
+    snoozedThreads: groupNestedThreads(partition.snoozedThreads),
+    settledThreads: groupNestedThreads(partition.settledThreads),
     visibleThreads: partition.visibleThreads,
     snoozeNow: preciseNow,
     inboxReturnAt: inboxObservation.returnedAt,
@@ -1020,6 +1086,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     unpinThread,
     confirmAndUnpinThread,
     requestThreadGroupUnpinConfirmation,
+    nestThread,
+    setThreadNotifications,
     turnThreadIntoProject,
     reorderPinnedThread,
     reorderActiveThread,
@@ -1144,10 +1212,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     /** The group the dragged thread would join or stay in. */
     readonly targetGroup: string | null;
     readonly contextDrag: boolean;
+    readonly nest: SidebarNestDrag | null;
   } | null>(null);
   const dragSensorRef = useRef<SidebarPointerSensor | null>(null);
   const contextDragKeyRef = useRef<string | null>(null);
   const folderMoveRowRef = useRef<HTMLElement | null>(null);
+  const dragStartXRef = useRef<number | null>(null);
+  const nestDragRef = useRef<SidebarNestDrag | null>(null);
   const dragScrollRef = useRef<{
     readonly viewport: Element;
     readonly top: number;
@@ -1370,6 +1441,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const {
     pinnedThreads,
+    pinFollowerKeys,
+    nestDraggableThreadKeys,
     draggableThreadKeys,
     activeThreads,
     workingThreads,
@@ -1392,6 +1465,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleSnoozedShelf,
     workingShelfExpanded,
     toggleWorkingShelf,
+    nestGroups,
+    collapsedNestKeys,
+    toggleNestGroup,
     projectFolders,
     toggleProjectFolder,
     toggleProjectFolderShowAll,
@@ -1931,6 +2007,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     dragSensorRef.current = null;
     contextDragKeyRef.current = null;
     const scroll = dragScrollRef.current;
+    dragStartXRef.current = null;
+    nestDragRef.current = null;
     dragScrollRef.current = null;
     endThreadContextDrag();
     showFolderMoveTarget(null);
@@ -2015,15 +2093,55 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     scroll.outside = true;
     if (scroll.viewport.scrollTop !== scroll.top) scroll.viewport.scrollTop = scroll.top;
   };
+  const commitNestDrag = useStableCallback((activeKey: string, nest: SidebarNestDrag) => {
+    const thread = threadByKey.get(activeKey);
+    const parentId =
+      nest.kind === "unnest"
+        ? null
+        : nest.parentKey === null
+          ? undefined
+          : threadByKey.get(nest.parentKey)?.id;
+    if (thread === undefined || parentId === undefined || !checkThreadOperations([thread])) return;
+    void (async () => {
+      const result = await nestThread(scopeThreadRef(thread.environmentId, thread.id), parentId);
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Failed to move thread`,
+            description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+          }),
+        );
+      }
+    })();
+  });
+  const resolveNestDrag = (point: { x: number; y: number }): SidebarNestDrag | null => {
+    const activeKey = contextDragKeyRef.current;
+    const startX = dragStartXRef.current;
+    const active = activeKey === null ? undefined : threadByKeyRef.current.get(activeKey);
+    const list = threadListRef.current;
+    if (activeKey === null || startX === null || active === undefined || list === null) return null;
+    const offsetX = point.x - startX;
+    return resolveSidebarNestDrag({
+      active,
+      offsetX,
+      overKey: offsetX > 0 ? sidebarThreadKeyUnderY(list, point.y, activeKey) : null,
+      threadByKey: threadByKeyRef.current,
+    });
+  };
   const moveThreadContextDrag = (point: { x: number; y: number }) => {
     // Search results cannot reorder, so their context preview starts inside the list.
     const contextDrag = searchResultsListRef.current !== null || pointerOutsideThreadList(point);
+    const nest = contextDrag ? null : resolveNestDrag(point);
+    nestDragRef.current = nest;
     setDragState((current) =>
-      current === null || current.contextDrag === contextDrag
+      current === null ||
+      (current.contextDrag === contextDrag && sameSidebarNestDrag(current.nest, nest))
         ? current
-        : { ...current, contextDrag },
+        : { ...current, contextDrag, nest },
     );
-    const folderMove = contextDrag ? null : resolveFolderMove(point);
+    const folderMove = contextDrag || nest !== null ? null : resolveFolderMove(point);
     showFolderMoveTarget(folderMove?.row ?? null);
     if (!contextDrag) {
       const scroll = dragScrollRef.current;
@@ -2053,6 +2171,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return true;
   };
   const dropThreadContextDrag = (point: { x: number; y: number }) => {
+    const nest = nestDragRef.current;
+    const activeKey = contextDragKeyRef.current;
+    if (nest !== null && activeKey !== null && !pointerOutsideThreadList(point)) {
+      commitNestDrag(activeKey, nest);
+      return true;
+    }
     const folderMove = resolveFolderMove(point);
     if (folderMove) {
       const { thread, projectId } = folderMove;
@@ -2273,12 +2397,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       };
     }
     dragCarriedRef.current = carried;
+    dragStartXRef.current =
+      event.activatorEvent instanceof PointerEvent ? event.activatorEvent.clientX : null;
     setDragState({
       activeKey,
       activeSection,
       targetSection: activeSection,
       targetGroup: outlines.get(activeKey)?.group.id ?? null,
       contextDrag: false,
+      nest: null,
       occurredAt: new Date().toISOString(),
       activationY:
         event.activatorEvent instanceof PointerEvent ? event.activatorEvent.clientY : null,
@@ -2393,6 +2520,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // Update the local list too; threadByKey already omits rows moved into collapsed shelves.
     sidebarListItems = sidebarListItemsFresh;
   }
+  // Mirrors the row loop below: markers and folders end a nesting group.
+  const nestedThreadKeys = nestedRowKeys(
+    sidebarListItems.flatMap((item) => {
+      if (item.kind === "thread") {
+        return projectFolders !== null && item.section === "active"
+          ? []
+          : [threadByKey.get(item.key) ?? null];
+      }
+      if (item.kind === "group") return [null];
+      return projectFolders !== null && item.marker === "active-placeholder"
+        ? projectFolders.flatMap((folder) => [null, ...folder.threads])
+        : [null];
+    }),
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the dnd-kit drag sensor when the dragged row leaves the list
   useEffect(() => {
     if (
@@ -2464,8 +2605,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const draggedKey = dragState?.activeKey;
   const dragActivationY = dragState?.activationY;
   // What dropping the dragged row on `overId` does. Null when the drop changes nothing.
-  const planDrop = (activeKey: string, overId: string) => {
+  // Unpinned threads nested under a pinned parent list under Pinned but hold no pinned place.
+  const resolvePlannedDropTarget = (activeKey: string, overId: string) => {
     const target = resolveSidebarDropTarget(sidebarListItems, activeKey, overId);
+    return target === null || pinFollowerKeys.size === 0
+      ? target
+      : { ...target, pinnedOrder: target.pinnedOrder.filter((key) => !pinFollowerKeys.has(key)) };
+  };
+  const planDrop = (activeKey: string, overId: string) => {
+    if (pinFollowerKeys.has(activeKey)) return null;
+    const target = resolvePlannedDropTarget(activeKey, overId);
     if (target === null) return null;
     const outline = groupOutlines.get(activeKey);
     if (outline) {
@@ -3171,6 +3320,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.workspaceRoot ??
           null;
         const configLoaded = serverConfigs.has(thread.environmentId);
+        const supportsNesting =
+          serverConfigs.get(thread.environmentId)?.environment.capabilities.threadNesting === true;
+        const supportsNotificationsToggle =
+          serverConfigs.get(thread.environmentId)?.environment.capabilities
+            .threadNotificationsToggle === true;
         const isRegeneratingTitle = thread.titleRegeneration != null;
         const isSettled = settledThreadKeysRef.current.has(threadKey);
         const isSnoozed = snoozedThreadKeysRef.current.has(threadKey);
@@ -3196,6 +3350,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               branch: thread.branch ?? null,
               isPinned,
               isSettled,
+              notificationsOn: thread.notifications !== "off",
               isSnoozed,
               canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
               isRegeneratingTitle,
@@ -3216,8 +3371,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ...(threadKey === routeThreadKey
                 ? { shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command) }
                 : {}),
+              ...(supportsNesting
+                ? {
+                    // Sidebar order first, then threads it is not showing.
+                    nesting: nestingMenuState(thread, [
+                      ...threadByKeyRef.current.values(),
+                      ...threads,
+                    ]),
+                  }
+                : {}),
               supports: {
                 settlement: configLoaded,
+                notificationsToggle: supportsNotificationsToggle,
                 snooze: configLoaded,
                 pinning: configLoaded,
                 titleRegeneration: configLoaded,
@@ -3246,6 +3411,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   thread.environmentId,
                 );
           if (preset) attemptSnooze(threadRef, preset);
+          return;
+        }
+        if (clicked.value.startsWith("nest:") || clicked.value === "unnest") {
+          const result = await nestThread(
+            threadRef,
+            clicked.value === "unnest" ? null : ThreadId.make(clicked.value.slice("nest:".length)),
+          );
+          if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+            const error = squashAtomCommandFailure(result);
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: gt`Failed to move thread`,
+                description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+              }),
+            );
+          }
           return;
         }
         switch (clicked.value) {
@@ -3288,6 +3470,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 stackedThreadToast({
                   type: "error",
                   title: gt`Could not turn thread into a project`,
+                  description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+                }),
+              );
+            }
+            return;
+          }
+          case "notifications:on":
+          case "notifications:off": {
+            const result = await setThreadNotifications(
+              threadRef,
+              clicked.value === "notifications:on" ? "on" : "off",
+            );
+            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+              const error = squashAtomCommandFailure(result);
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title: gt`Failed to update notifications`,
                   description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
                 }),
               );
@@ -3718,7 +3918,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             >
               <SidebarSortableContext
                 items={sidebarListItems}
-                enabled={!isContextDrag}
+                enabled={!isContextDrag && dragState?.nest == null}
                 settledOrder={draggedSettledOrder}
                 settledExpanded={settledShelfExpanded}
                 settledVisibleCount={settledVisibleCount}
@@ -3775,7 +3975,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           contextDrag={isContextDrag}
                           sortableDisabled={
                             renamingThreadKey === threadKey ||
-                            !draggableThreadKeys.has(threadKey) ||
+                            !nestDraggableThreadKeys.has(threadKey) ||
                             optimisticDrop !== null
                           }
                           thread={thread}
@@ -3793,6 +3993,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           activeGroup={outline?.active}
                           layout={rowLayout}
                           section={section}
+                          nested={nestedThreadKeys.has(nestedRowKey(thread))}
+                          nestedGroup={nestGroups.get(nestedRowKey(thread))}
+                          nestedGroupCollapsed={collapsedNestKeys.has(nestedRowKey(thread))}
+                          onToggleNestedGroup={toggleNestGroup}
                           navigationParent={
                             outline?.id ??
                             folderRow ??
@@ -3814,8 +4018,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           isPinned={thread.pinnedAt != null}
                           dropVerb={
                             dragState?.activeKey === threadKey
-                              ? resolveSidebarDropVerb(dragState.activeSection, dragTargetSection)
+                              ? dragState.nest !== null
+                                ? dragState.nest.kind
+                                : resolveSidebarDropVerb(dragState.activeSection, dragTargetSection)
                               : null
+                          }
+                          nestDropTarget={
+                            dragState?.nest?.kind === "nest" &&
+                            dragState.nest.parentKey === threadKey
                           }
                           dragOverPinned={
                             dragState?.activeKey === threadKey && dragTargetSection === "pinned"

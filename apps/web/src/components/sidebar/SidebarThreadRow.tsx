@@ -25,10 +25,12 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import {
+  type EnvironmentThreadShell,
   formatWorkingDurationLabel,
   resolveThreadProviderStack,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
+import type { NestedGroup } from "@t3tools/client-runtime/state/thread-nesting";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { secondTick, toServerClock } from "@t3tools/client-runtime/clock";
 import {
@@ -45,12 +47,16 @@ import {
   AlarmClockOffIcon,
   ArrowRightLeftIcon,
   BotIcon,
+  BellOffIcon,
   CheckIcon,
+  ChevronDownIcon,
   CircleAlertIcon,
   CircleCheckIcon,
   CircleDashedIcon,
   CircleDotDashedIcon,
   ClockIcon,
+  CornerDownRightIcon,
+  CornerUpLeftIcon,
   FolderGit2Icon,
   GitBranchIcon,
   MessageCircleQuestionIcon,
@@ -99,6 +105,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { HiddenThreadsDot } from "./SidebarProjectFolderHeader";
 import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
@@ -145,6 +152,7 @@ import {
   SidebarThreadHostPressureIcon,
   SidebarThreadHostPressureLine,
 } from "./SidebarThreadHostPressure";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import {
   resolveSidebarRowLines,
@@ -543,6 +551,10 @@ type SortableThreadRowBag = Pick<
   "listeners" | "setNodeRef" | "transform" | "transition" | "isDragging"
 >;
 
+// Padding, not margin: content-visibility clips paint to the row, and the guide line sits in it.
+const nestedRowClassName =
+  "relative ps-4 before:pointer-events-none before:absolute before:inset-y-0 before:start-1.5 before:w-px before:bg-sidebar-border";
+
 export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
 export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
 
@@ -589,6 +601,8 @@ export function SortableThreadRow(
     rowProps.thread.environmentId,
     AuthOrchestrationOperateScope,
   );
+  // A nest drag holds the row in its slot and lets the pointer pick the parent row.
+  const nestDrag = rowProps.dropVerb === "nest" || rowProps.dropVerb === "unnest";
   const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: sortableId,
     disabled:
@@ -604,9 +618,10 @@ export function SortableThreadRow(
     setNodeRef,
     // A drag gives every row a zero offset when it finds its first target. Null keeps the rows
     // that stay in place from rendering again.
-    transform: contextDrag || (transform?.y === 0 && transform.scaleY === 1) ? null : transform,
-    transition: contextDrag && isDragging ? "transform 150ms ease-out" : transition,
-    isDragging: isDragging && !contextDrag,
+    transform:
+      contextDrag || nestDrag || (transform?.y === 0 && transform.scaleY === 1) ? null : transform,
+    transition: (contextDrag || nestDrag) && isDragging ? "transform 150ms ease-out" : transition,
+    isDragging: isDragging && (!contextDrag || nestDrag),
   };
   // The sidebar arranges rows from quiet shells, which hold still while a
   // thread streams; reading the live shell here re-renders only this row.
@@ -655,6 +670,18 @@ const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
       <T>Wake</T>
     </>
   ),
+  nest: (
+    <>
+      <CornerDownRightIcon aria-hidden className="size-3" />
+      <T>Nest</T>
+    </>
+  ),
+  unnest: (
+    <>
+      <CornerUpLeftIcon aria-hidden className="size-3" />
+      <T>Top level</T>
+    </>
+  ),
 };
 
 const TOP_STATUS_ICONS = {
@@ -674,6 +701,43 @@ function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: 
   return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
 }
 
+function NestedGroupToggle(props: {
+  group: NestedGroup<EnvironmentThreadShell>;
+  collapsed: boolean;
+  onToggle: () => void;
+}) {
+  const noun = props.group.childCount === 1 ? "thread" : "threads";
+  const label = `${props.collapsed ? "Show" : "Hide"} ${props.group.childCount} nested ${noun}`;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-expanded={!props.collapsed}
+            aria-label={label}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              props.onToggle();
+            }}
+            onDoubleClick={(event) => event.stopPropagation()}
+            className="inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-sm px-1 text-xs tabular-nums text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          />
+        }
+      >
+        {props.collapsed ? <HiddenThreadsDot threads={props.group.hidden} /> : null}
+        {props.group.childCount}
+        <ChevronDownIcon
+          aria-hidden
+          className={cn("size-3 transition-transform", props.collapsed && "-rotate-90")}
+        />
+      </TooltipTrigger>
+      <TooltipPopup side="top">{label}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
 type SidebarThreadRowProps = {
   thread: SidebarThreadSummary;
   // "folder" is a one-line row inside a boring sidebar project folder;
@@ -689,6 +753,12 @@ type SidebarThreadRowProps = {
   /** Outline rows: the open thread is in this group. */
   activeGroup?: boolean | undefined;
   layout: SidebarRowLayout;
+  /** Sits under the thread above it, which the user or an agent nested it under. */
+  nested?: boolean;
+  /** Set when threads are nested under this one. */
+  nestedGroup?: NestedGroup<EnvironmentThreadShell> | undefined;
+  nestedGroupCollapsed?: boolean;
+  onToggleNestedGroup?: (thread: SidebarThreadSummary) => void;
   navigationParent?: string | undefined;
   /** Read by the list motion, which fades a row that moves into or out of Working. */
   section?: SidebarSection | undefined;
@@ -700,6 +770,8 @@ type SidebarThreadRowProps = {
   isPinned: boolean;
   sortable?: SortableThreadRowBag | undefined;
   dropVerb: SidebarDropVerb | null;
+  /** The row a nest drag would put the dragged thread under. */
+  nestDropTarget?: boolean;
   dragOverPinned: boolean;
   sweepAction: SidebarSweepAction | null;
   snoozeWakeLabelText: string | null;
@@ -1193,8 +1265,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     shouldRecede &&
       (status === "preparing" || status === "working") &&
       "opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
-    isFileDragOver && "ring-1 ring-inset ring-primary/70",
-    isFileDragOver && !props.isActive && !isSelected && "bg-sidebar-row-hover",
+    (isFileDragOver || props.nestDropTarget) && "ring-1 ring-inset ring-primary/70",
+    (isFileDragOver || props.nestDropTarget) &&
+      !props.isActive &&
+      !isSelected &&
+      "bg-sidebar-row-hover",
     props.sortable?.isDragging &&
       "bg-sidebar bg-linear-to-b from-sidebar-row-active to-sidebar-row-active text-sidebar-foreground opacity-100 shadow-lg",
   );
@@ -1413,6 +1488,25 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       />
     )
   ) : null;
+
+  const { nestedGroup, onToggleNestedGroup } = props;
+  const nestedGroupToggle =
+    nestedGroup !== undefined && onToggleNestedGroup !== undefined ? (
+      <NestedGroupToggle
+        group={nestedGroup}
+        collapsed={props.nestedGroupCollapsed === true}
+        onToggle={() => onToggleNestedGroup(thread)}
+      />
+    ) : null;
+
+  const notificationsOffIndicator =
+    thread.notifications === "off" ? (
+      <BellOffIcon
+        aria-label={gt`Notifications off`}
+        role="img"
+        className="size-3 shrink-0 text-muted-foreground/65"
+      />
+    ) : null;
 
   const hostPressureIcon = (
     <SidebarThreadHostPressureIcon environmentId={thread.environmentId} threadId={thread.id} />
@@ -1789,6 +1883,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         className={cn(
           "list-none",
           !outline && skipOffscreenClassName,
+          props.nested && nestedRowClassName,
           sortable?.isDragging && "relative z-20",
           props.followsGroupDrag && "z-20 bg-sidebar",
           // A dragged row sits at the depth the drop gives it.
@@ -1875,6 +1970,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {outline ? projectFavicon : null}
             {draftIndicator}
             {title}
+            {nestedGroupToggle}
+            {notificationsOffIndicator}
             {outline ? (
               // The title keeps most of the line: a long machine name truncates first.
               <span className="flex max-w-[40%] min-w-0 items-center gap-1.5">
@@ -2078,6 +2175,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
       className={cn(
         "list-none py-0.5 [content-visibility:auto]",
+        props.nested && nestedRowClassName,
         sortable?.isDragging && "relative z-20",
         props.dragInGroup && "ps-5",
       )}
@@ -2137,8 +2235,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   label for the wider row controls. */}
               {pinIndicator}
               {hostPressureIcon}
+              {notificationsOffIndicator}
               {renderLine("top", topTokens.slice(leadingTopTokens))}
             </div>
+            {nestedGroupToggle}
             {sortable?.isDragging ? (
               dragDestination
             ) : (

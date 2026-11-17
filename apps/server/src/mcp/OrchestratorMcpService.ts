@@ -154,6 +154,7 @@ import {
   assertTargetWithinLimits,
   isLiveCallerShell,
   readableDelegatedTaskId,
+  nestingParentOf,
   threadNotFound,
   validateThreadWaitTimeoutMs,
 } from "./threadAccess.ts";
@@ -3694,6 +3695,7 @@ const make = Effect.gen(function* () {
                 title: request.title,
                 index,
               });
+              const nestedUnderThreadId = nestingParentOf(parent.thread, parent.thread.projectId);
               const initialMessage =
                 request.prompt === undefined
                   ? undefined
@@ -3728,6 +3730,7 @@ const make = Effect.gen(function* () {
                   ...(parent.thread.linkOrigin === undefined
                     ? {}
                     : { linkOrigin: parent.thread.linkOrigin }),
+                  ...(nestedUnderThreadId === undefined ? {} : { nestedUnderThreadId }),
                   ...(initialMessage === undefined ? {} : { initialMessage }),
                 })
                 .pipe(

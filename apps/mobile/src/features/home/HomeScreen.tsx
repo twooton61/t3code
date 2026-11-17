@@ -479,6 +479,8 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleSnoozedShelf,
     toggleWorkingShelf,
     toggleProjectFolder,
+    collapsedNestKeys,
+    toggleNestGroup,
   } = useThreadListV2ShelfPreferences();
   const {
     projectFolders,
@@ -543,6 +545,7 @@ export function HomeScreen(props: HomeScreenProps) {
     projectFolders,
     snoozedShelfExpanded,
     settledShelfExpanded,
+    collapsedNestKeys,
     selectedThreadKey,
   });
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
@@ -760,6 +763,10 @@ export function HomeScreen(props: HomeScreenProps) {
         thread={thread}
         variant={item.item.variant}
         outline={item.item.outline}
+        nested={item.item.nested}
+        nestedChildCount={item.item.nestedChildCount}
+        nestedCollapsed={item.item.nestedCollapsed}
+        onToggleNestedGroup={toggleNestGroup}
         hasQueuedMessages={item.hasQueuedMessages}
         snoozed={item.item.snoozed}
         pinned={item.item.pinned}

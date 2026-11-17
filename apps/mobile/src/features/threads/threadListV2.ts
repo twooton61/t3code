@@ -55,6 +55,13 @@ import {
   resolveThreadActivityTimestamp,
   sortPinnedThreadsByOrderKey,
 } from "@t3tools/client-runtime/state/thread-sort";
+import {
+  collapseNestedGroups,
+  groupNestedThreads,
+  nestedRowKey,
+  nestedRowKeys,
+  splitPinnedFollowers,
+} from "@t3tools/client-runtime/state/thread-nesting";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 
@@ -359,6 +366,11 @@ export interface ThreadListV2Item {
   readonly pinned: boolean;
   readonly wokeAt: string | null;
   readonly isLast: boolean;
+  /** Sits under the thread above it in its section. */
+  readonly nested?: boolean;
+  /** How many threads are nested under this one, set only when some are. */
+  readonly nestedChildCount?: number;
+  readonly nestedCollapsed?: boolean;
 }
 
 export interface ThreadListV2Layout {
@@ -466,6 +478,9 @@ export function threadListV2ListItemsAreEqual(
         previous.item.snoozed === item.item.snoozed &&
         previous.item.pinned === item.item.pinned &&
         previous.item.wokeAt === item.item.wokeAt &&
+        previous.item.nested === item.item.nested &&
+        previous.item.nestedChildCount === item.item.nestedChildCount &&
+        previous.item.nestedCollapsed === item.item.nestedCollapsed &&
         previous.snoozeWakeLabelText === item.snoozeWakeLabelText &&
         previous.timeLabel === item.timeLabel &&
         previous.snoozePresetMinute === item.snoozePresetMinute &&
@@ -687,6 +702,8 @@ export function buildThreadListV2Items(input: {
   readonly snoozedShelfExpanded?: boolean;
   readonly settledShelfExpanded?: boolean;
   readonly selectedThreadKey?: string | null;
+  /** Nest parents, by `nestedRowKey`, whose nested threads are hidden. */
+  readonly collapsedNestKeys?: ReadonlySet<string>;
   readonly queuedThreadKeys?: ReadonlySet<string>;
   /** Whether the shelf may list a settled row yet; older settled rows load in pages. */
   readonly isListedSettled?: (thread: EnvironmentThreadShell) => boolean;
@@ -782,21 +799,24 @@ export function buildThreadListV2Items(input: {
   }
 
   // A pending reorder can split a group, so its members are put back together.
-  const orderedPinned = adjacentGroupMembers(
+  const sortedPinned = adjacentGroupMembers(
     applyPendingThreadOrder(partition.pinnedThreads, "pinned", pending),
   );
-  const orderedActive =
+  const { followers, rest: sortedActive } = splitPinnedFollowers(
+    sortedPinned,
     projectFolders !== null || workingShelfEnabled
       ? partition.activeThreads
       : adjacentGroupMembers(
           applyPendingThreadOrder(partition.activeThreads, "active", pending),
           true,
-        );
+        ),
+  );
+  const orderedActive = groupNestedThreads(sortedActive);
   const selectedThreadKey = input.selectedThreadKey ?? null;
   const shelves = deriveThreadListShelves({
-    workingThreads: partition.workingThreads,
-    snoozedThreads: partition.snoozedThreads,
-    settledThreads: partition.settledThreads,
+    workingThreads: groupNestedThreads(partition.workingThreads),
+    snoozedThreads: groupNestedThreads(partition.snoozedThreads),
+    settledThreads: groupNestedThreads(partition.settledThreads),
     workingShelfExpanded: input.workingShelfExpanded === true,
     snoozedShelfExpanded: input.snoozedShelfExpanded === true,
     settledShelfExpanded: input.settledShelfExpanded !== false,
@@ -807,17 +827,53 @@ export function buildThreadListV2Items(input: {
     unloadedSettledCount: input.unloadedSettledCount,
   });
 
+  const orderedPinned = groupNestedThreads([...sortedPinned, ...followers]);
+  const collapsedNestKeys = input.collapsedNestKeys ?? new Set<string>();
+  const nestChildCounts = new Map<string, number>();
+  // A collapsed parent still shows the selected thread.
+  const collapseNests = (rows: readonly EnvironmentThreadShell[]) => {
+    const result = collapseNestedGroups(
+      rows,
+      collapsedNestKeys,
+      (row) => `${row.environmentId}:${row.id}` === selectedThreadKey,
+    );
+    for (const [key, group] of result.groups) nestChildCounts.set(key, group.childCount);
+    return result.rows;
+  };
+  const shownPinned = collapseNests(orderedPinned);
+  const shownActive = collapseNests(orderedActive);
+  const shownWorking = collapseNests(shelves.visibleWorkingThreads);
+  const shownSnoozed = collapseNests(shelves.visibleSnoozedThreads);
+  const shownSettled = collapseNests(shelves.renderedSettledThreads);
+  // Each section is its own run, so a row nests only under a parent in the same section.
+  const nestedKeys = new Set(
+    [shownPinned, shownActive, shownWorking, shownSnoozed, shownSettled].flatMap((section) => [
+      ...nestedRowKeys(section),
+    ]),
+  );
+  const nestFields = (thread: EnvironmentThreadShell) => {
+    const key = nestedRowKey(thread);
+    const childCount = nestChildCounts.get(key);
+    return {
+      nested: nestedKeys.has(key),
+      ...(childCount === undefined
+        ? {}
+        : { nestedChildCount: childCount, nestedCollapsed: collapsedNestKeys.has(key) }),
+    };
+  };
   const items: ThreadListV2Item[] = [];
-  const orderedPinnedGroups = threadGroupRows(orderedPinned);
-  for (const thread of orderedPinned) {
+  const orderedPinnedGroups = threadGroupRows(shownPinned);
+  for (const thread of shownPinned) {
     items.push({
       thread,
       outline: orderedPinnedGroups.get(thread),
       variant: "card",
       snoozed: false,
+      // Unpinned threads nested under a pinned parent sit here too.
       pinned: thread.pinnedAt != null,
       wokeAt: resolveThreadListV2WokeAt(thread, { now }),
       isLast: false,
+      ...nestFields(thread),
     });
   }
   const builtFolders =
@@ -825,12 +881,12 @@ export function buildThreadListV2Items(input: {
       ? null
       : buildProjectFolderSections({
           projectFolders,
-          activeThreads: orderedActive,
+          activeThreads: shownActive,
           startIndex: items.length,
           selectedThreadKey,
         });
-  const orderedActiveGroups = builtFolders ? null : threadGroupRows(orderedActive);
-  for (const thread of builtFolders ? builtFolders.visibleThreads : orderedActive) {
+  const orderedActiveGroups = builtFolders ? null : threadGroupRows(shownActive);
+  for (const thread of builtFolders ? builtFolders.visibleThreads : shownActive) {
     items.push({
       thread,
       outline: orderedActiveGroups?.get(thread),
@@ -839,11 +895,12 @@ export function buildThreadListV2Items(input: {
       pinned: thread.pinnedAt != null,
       wokeAt: resolveThreadListV2WokeAt(thread, { now }),
       isLast: false,
+      ...nestFields(thread),
     });
   }
   const workingShelfHeaderIndex = shelves.workingCount > 0 ? items.length : null;
-  const visibleWorkingThreadsGroups = threadGroupRows(shelves.visibleWorkingThreads);
-  for (const thread of shelves.visibleWorkingThreads) {
+  const visibleWorkingThreadsGroups = threadGroupRows(shownWorking);
+  for (const thread of shownWorking) {
     items.push({
       thread,
       outline: visibleWorkingThreadsGroups.get(thread),
@@ -852,11 +909,12 @@ export function buildThreadListV2Items(input: {
       pinned: thread.pinnedAt != null,
       wokeAt: resolveThreadListV2WokeAt(thread, { now }),
       isLast: false,
+      ...nestFields(thread),
     });
   }
   const snoozedShelfHeaderIndex = shelves.snoozedCount > 0 ? items.length : null;
-  const visibleSnoozedThreadsGroups = threadGroupRows(shelves.visibleSnoozedThreads);
-  for (const thread of shelves.visibleSnoozedThreads) {
+  const visibleSnoozedThreadsGroups = threadGroupRows(shownSnoozed);
+  for (const thread of shownSnoozed) {
     items.push({
       thread,
       outline: visibleSnoozedThreadsGroups.get(thread),
@@ -865,14 +923,12 @@ export function buildThreadListV2Items(input: {
       pinned: false,
       wokeAt: null,
       isLast: false,
+      ...nestFields(thread),
     });
   }
   const settledShelfHeaderIndex = shelves.settledCount > 0 ? items.length : null;
-  const renderedSettledThreadsGroups = threadGroupRows(
-    shelves.renderedSettledThreads,
-    partition.settledThreads,
-  );
-  for (const thread of shelves.renderedSettledThreads) {
+  const renderedSettledThreadsGroups = threadGroupRows(shownSettled, partition.settledThreads);
+  for (const thread of shownSettled) {
     items.push({
       thread,
       outline: renderedSettledThreadsGroups.get(thread),
@@ -881,6 +937,7 @@ export function buildThreadListV2Items(input: {
       pinned: false,
       wokeAt: null,
       isLast: false,
+      ...nestFields(thread),
     });
   }
   const last = items.at(-1);

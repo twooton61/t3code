@@ -15,10 +15,16 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { nestingMenuState } from "@t3tools/client-runtime/state/thread-nesting";
+import {
+  sortActiveThreadsByOrderKey,
+  sortPinnedThreadsByOrderKey,
+} from "@t3tools/client-runtime/state/thread-sort";
 import {
   AuthOrchestrationOperateScope,
   type ScopedThreadRef,
-  type ThreadId,
+  ThreadId,
   type ContextMenuSource,
 } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
@@ -50,7 +56,10 @@ import { readEnvironmentScope } from "../state/session";
 import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
+  readEnvironmentSupportsThreadNesting,
+  readEnvironmentSupportsThreadNotificationsToggle,
   readThreadShell,
+  readThreadShells,
   useProjects,
 } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
@@ -110,6 +119,8 @@ export function useThreadActionMenu(input: {
     archiveThread,
     deleteThread,
     markThreadUnread,
+    nestThread,
+    setThreadNotifications,
     turnThreadIntoProject,
   } = useThreadActions();
   const setThreadGroups = useSetThreadGroups();
@@ -146,6 +157,9 @@ export function useThreadActionMenu(input: {
     const supports = {
       settlement: configLoaded,
       autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
+      notificationsToggle: readEnvironmentSupportsThreadNotificationsToggle(
+        threadRef.environmentId,
+      ),
       snooze: configLoaded,
       pinning: configLoaded,
       titleRegeneration: configLoaded,
@@ -168,6 +182,7 @@ export function useThreadActionMenu(input: {
       isPinned: thread.pinnedAt != null,
       isSettled: supports.settlement && thread.settledOverride === "settled",
       autoSettleEnabled: thread.autoSettleDisabledAt == null,
+      notificationsOn: thread.notifications !== "off",
       isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
       canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
       isRegeneratingTitle,
@@ -184,6 +199,11 @@ export function useThreadActionMenu(input: {
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
       ...(shortcutLabel ? { shortcutLabel } : {}),
+      ...(readEnvironmentSupportsThreadNesting(threadRef.environmentId)
+        ? {
+            nesting: nestingMenuState(thread, sidebarOrderedThreads(readThreadShells())),
+          }
+        : {}),
     });
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
@@ -221,6 +241,16 @@ export function useThreadActionMenu(input: {
         // Read again: a group can be renamed or removed while the menu is open.
         const group = joinableGroups([thread])?.find((g) => g.id === action.slice("group:".length));
         if (group) void setThreadGroups([{ thread, group }]);
+        return;
+      }
+      if (action.startsWith("nest:") || action === "unnest") {
+        const result = await nestThread(
+          threadRef,
+          action === "unnest" ? null : ThreadId.make(action.slice("nest:".length)),
+        );
+        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+          failureToast(m(msg("Failed to move thread")), squashAtomCommandFailure(result));
+        }
         return;
       }
       const reportFailure = async (
@@ -309,6 +339,12 @@ export function useThreadActionMenu(input: {
         case "auto-settle:disabled":
           await reportFailure(m(msg("Failed to update auto-settle")), () =>
             setThreadAutoSettle(threadRef, action === "auto-settle:enabled"),
+          );
+          return;
+        case "notifications:on":
+        case "notifications:off":
+          await reportFailure(m(msg("Failed to update notifications")), () =>
+            setThreadNotifications(threadRef, action === "notifications:on" ? "on" : "off"),
           );
           return;
         case "rename":
@@ -458,4 +494,12 @@ export function useThreadActionMenu(input: {
   };
 
   return { openMenu, closeMenu, readMenu };
+}
+
+/** Pinned then other threads, in the sidebar's default order. */
+function sidebarOrderedThreads(threads: ReadonlyArray<EnvironmentThreadShell>) {
+  return [
+    ...sortPinnedThreadsByOrderKey(threads.filter((thread) => thread.pinnedAt != null)),
+    ...sortActiveThreadsByOrderKey(threads.filter((thread) => thread.pinnedAt == null)),
+  ];
 }

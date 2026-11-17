@@ -329,6 +329,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     toggleSnoozedShelf,
     toggleWorkingShelf,
     toggleProjectFolder,
+    collapsedNestKeys,
+    toggleNestGroup,
   } = useThreadListV2ShelfPreferences();
   const {
     projectFolders,
@@ -392,6 +394,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     projectFolders,
     snoozedShelfExpanded,
     settledShelfExpanded,
+    collapsedNestKeys,
     selectedThreadKey,
   });
   const visibleThreads = threadListV2Items.flatMap((item) =>
@@ -594,6 +597,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             thread={thread}
             variant={item.item.variant}
             outline={item.item.outline}
+            nested={item.item.nested}
+            nestedChildCount={item.item.nestedChildCount}
+            nestedCollapsed={item.item.nestedCollapsed}
+            onToggleNestedGroup={toggleNestGroup}
             hasQueuedMessages={item.hasQueuedMessages}
             snoozed={item.item.snoozed}
             pinned={item.item.pinned}

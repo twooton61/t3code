@@ -68,6 +68,36 @@ Mobile shows groups. Create and edit them on web or desktop. Threads on a machin
 
 Enable **Settings → Labs → Boring sidebar (group by project)** on web, desktop, or mobile (per device) to group active threads into collapsible project folders. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and active thread reordering are disabled (dragging a thread onto the composer on web/desktop still works). On web and desktop, drop a thread on another project's folder to open **Move to project…** with that project chosen.
 
+### Nest threads under a parent
+
+To keep related threads together, such as a coordinator and the worker threads it starts,
+right-click a thread on web or desktop, choose **Nest under**, and pick another thread. The menu
+lists recent threads from the same project. To nest under a thread in another project, which
+helps when one thread is blocked on another, drag it there as described below. The thread then shows indented below that parent, and the group moves up the list
+when any of its threads has new activity. Pinning a parent brings its nested threads into Pinned
+with it. Snoozing a parent on web or desktop snoozes its nested threads too, so the group stays
+together in **Snoozed**, and waking the parent wakes them. Choose **Move to top level** to undo it. When a parent is settled, archived, or in a
+different section, its nested threads show at the top level, and their menu offers **Unnest from**
+that parent instead.
+
+You can also drag instead. Start dragging a thread, move the pointer to the right until the row
+shows **Nest**, then drop it on the thread it belongs under. To move a nested thread back to the
+top level, drag it to the left until it shows **Top level** and let go. Threads an
+agent starts with T3 Code's thread tools nest under that agent's thread automatically. Mobile
+shows the same grouping. Nesting changes only the sidebar: each thread still runs on its own.
+
+A parent shows how many threads sit under it. Click or tap that count to hide or show them. While
+they are hidden, a colored dot on the count tells you when one of them is working, failed, or
+needs you on web and desktop, and the thread you have open stays visible. Each device remembers
+which parents you collapsed.
+
+### Turn off a thread's notifications
+
+To stop one thread from alerting you, open its menu, choose **Notifications**, and pick **Off**.
+The thread then sends no desktop alerts, in-app toasts, or phone notifications on any device, even
+when it needs input or approval, and its row shows a crossed-out bell. Pick **On** to restore
+them. The thread still runs and still moves in the sidebar as usual.
+
 ## Settle, snooze, and archive
 
 | Action      | When to use          | Effect                                                                                                                                         |

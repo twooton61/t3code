@@ -570,6 +570,13 @@ export function missingWorkspacePath(message: string | null | undefined): string
     ? cwd.slice(0, -LEGACY_MISSING_WORKSPACE_MESSAGE_SUFFIX.length)
     : cwd;
 }
+export const ThreadNotifications = Schema.Literals(["on", "off"]);
+export type ThreadNotifications = typeof ThreadNotifications.Type;
+
+/** Lenient so a level from a newer peer reads as "on" instead of failing the thread. */
+const StoredThreadNotifications = ThreadNotifications.pipe(
+  Schema.catchDecoding(() => Effect.succeedSome("on" as const)),
+);
 
 // A group is joined across environments by id. A name alone can collide on unrelated machines.
 export const ThreadGroup = Schema.Struct({
@@ -639,6 +646,10 @@ export const OrchestrationV2AppThread = Schema.Struct({
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
+  /** Display-only sidebar grouping; no server behavior reads it, unlike `lineage`. */
+  nestedUnderThreadId: Schema.optional(Schema.NullOr(ThreadId)),
+  /** Absent reads as "on". "off" silences every alert from this thread on every device. */
+  notifications: Schema.optional(StoredThreadNotifications),
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtc).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
@@ -2431,6 +2442,8 @@ export const OrchestrationV2DomainEvent = Schema.Union([
       "thread.active-reordered",
       "thread.tags-updated",
       "thread.tool-overrides-updated",
+      "thread.nesting-updated",
+      "thread.notifications-updated",
       "thread.visited",
       "thread.marked-unread",
       "thread.metadata-updated",
@@ -2710,6 +2723,10 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
+  /** Display-only sidebar grouping; no server behavior reads it, unlike `lineage`. */
+  nestedUnderThreadId: Schema.optional(Schema.NullOr(ThreadId)),
+  /** Absent reads as "on". "off" silences every alert from this thread on every device. */
+  notifications: Schema.optional(StoredThreadNotifications),
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   opens: Schema.optional(LenientThreadOpens),
   titleRegeneration: Schema.optional(
@@ -2798,6 +2815,8 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   tags: OrchestrationV2ThreadShell.fields.tags,
   group: OrchestrationV2ThreadShell.fields.group,
   toolOverrides: OrchestrationV2ThreadShell.fields.toolOverrides,
+  nestedUnderThreadId: OrchestrationV2ThreadShell.fields.nestedUnderThreadId,
+  notifications: OrchestrationV2ThreadShell.fields.notifications,
   lastVisitedAt: OrchestrationV2ThreadShell.fields.lastVisitedAt,
   opens: OrchestrationV2ThreadShell.fields.opens,
   titleRegeneration: OrchestrationV2ThreadShell.fields.titleRegeneration,
@@ -3548,6 +3567,8 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
       "thread.active-reordered",
       "thread.tags-updated",
       "thread.tool-overrides-updated",
+      "thread.nesting-updated",
+      "thread.notifications-updated",
       "thread.visited",
       "thread.marked-unread",
       "thread.pull-request-synced",
@@ -3718,6 +3739,7 @@ export const OrchestrationV2Command = Schema.Union([
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
     /** Only the server sets this, for a thread that is a workflow run's agent step. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
+    nestedUnderThreadId: Schema.optional(ThreadId),
     importedNativeThread: Schema.optional(
       Schema.Struct({
         ref: Schema.Struct({
@@ -3847,6 +3869,19 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     toolOverrides: ThreadToolOverrides,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.nest.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    /** null moves the thread back to the top level. */
+    parentThreadId: Schema.NullOr(ThreadId),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.notifications.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    notifications: ThreadNotifications,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pin.reorder"),

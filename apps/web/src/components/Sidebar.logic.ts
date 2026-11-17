@@ -462,7 +462,7 @@ type SidebarThreadDropPlan =
     }
   | { readonly kind: "settle" };
 
-export type SidebarDropVerb = "pin" | "unpin" | "settle" | "unsettle" | "wake";
+export type SidebarDropVerb = "pin" | "unpin" | "settle" | "unsettle" | "wake" | "nest" | "unnest";
 
 export function resolveSidebarDropVerb(
   from: SidebarSection,
@@ -497,6 +497,21 @@ export function sidebarThreadKeyAtY(list: HTMLElement, y: number): string | null
     key = row.dataset.threadItem ?? null;
   }
   return key;
+}
+
+/** The thread row whose box holds `y`, other than `exceptKey`. */
+export function sidebarThreadKeyUnderY(
+  list: HTMLElement,
+  y: number,
+  exceptKey: string,
+): string | null {
+  for (const row of list.querySelectorAll<HTMLElement>("li[data-thread-item]")) {
+    const key = row.dataset.threadItem;
+    if (key === undefined || key === exceptKey) continue;
+    const rect = row.getBoundingClientRect();
+    if (y >= rect.top && y < rect.bottom) return key;
+  }
+  return null;
 }
 
 export function resolveSidebarReorderableThreadKeys(input: {

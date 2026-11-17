@@ -1,5 +1,7 @@
 import { closestCenter, type CollisionDetection, type Modifier } from "@dnd-kit/core";
 import type { SortingStrategy } from "@dnd-kit/sortable";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { canNestUnder, type NestableThread } from "@t3tools/client-runtime/state/thread-nesting";
 import {
   resolveSidebarDropTarget,
   sidebarListItemId,
@@ -377,3 +379,39 @@ export function createSidebarSortingStrategy(input: {
     return transforms[args.index] ?? stationary;
   };
 }
+
+/** How far a drag has to move sideways before it nests or un-nests instead of reordering. */
+export const SIDEBAR_NEST_DRAG_OFFSET = 32;
+
+/**
+ * A drag pushed right nests the thread under the row beneath the pointer, or under nothing when
+ * that row cannot take it. Pushed left, a nested thread moves to the top level.
+ */
+export type SidebarNestDrag =
+  | { readonly kind: "nest"; readonly parentKey: string | null }
+  | { readonly kind: "unnest" };
+
+export function resolveSidebarNestDrag<T extends NestableThread>(input: {
+  readonly active: T;
+  readonly offsetX: number;
+  readonly overKey: string | null;
+  readonly threadByKey: ReadonlyMap<string, T>;
+}): SidebarNestDrag | null {
+  const { active, offsetX, overKey, threadByKey } = input;
+  if (offsetX <= -SIDEBAR_NEST_DRAG_OFFSET) {
+    return active.nestedUnderThreadId == null ? null : { kind: "unnest" };
+  }
+  if (offsetX < SIDEBAR_NEST_DRAG_OFFSET) return null;
+  const parent = overKey === null ? undefined : threadByKey.get(overKey);
+  const nestable =
+    parent !== undefined &&
+    parent.id !== active.nestedUnderThreadId &&
+    canNestUnder(active, parent, (id) =>
+      threadByKey.get(scopedThreadKey(scopeThreadRef(active.environmentId, id))),
+    );
+  return { kind: "nest", parentKey: nestable ? overKey : null };
+}
+
+export const sameSidebarNestDrag = (a: SidebarNestDrag | null, b: SidebarNestDrag | null) =>
+  a?.kind === b?.kind &&
+  (a?.kind === "nest" ? a.parentKey : null) === (b?.kind === "nest" ? b.parentKey : null);

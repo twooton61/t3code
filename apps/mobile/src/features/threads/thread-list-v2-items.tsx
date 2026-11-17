@@ -91,6 +91,7 @@ import { useSwipeRowDormant } from "../home/swipe-row-activation";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
 import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
+import { setThreadNotifications, supportsThreadNotificationsToggle } from "./threadNotifications";
 import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
 import { threadCanArchive } from "../home/threadArchive";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
@@ -1070,10 +1071,58 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   );
 });
 
+const NESTED_ROW_STYLE = { marginLeft: 16 } as const;
+
+function NestedGroupToggle(props: {
+  readonly childCount: number;
+  readonly collapsed: boolean;
+  readonly selected: boolean;
+  readonly mutedTextClassName: string;
+  readonly mutedIconTintClassName: string;
+  readonly onToggle: () => void;
+}) {
+  const noun = props.childCount === 1 ? "thread" : "threads";
+  return (
+    <Pressable
+      className="-m-2.5 flex-row items-center gap-0.5 p-2.5"
+      accessibilityRole="button"
+      accessibilityState={{ expanded: !props.collapsed }}
+      accessibilityLabel={`${props.collapsed ? "Show" : "Hide"} ${props.childCount} nested ${noun}`}
+      onPress={props.onToggle}
+      onLongPress={() => undefined}
+      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+    >
+      <Text
+        className={cn(
+          "text-xs tabular-nums",
+          props.selected ? selectedThreadRowColors.foregroundClassName : props.mutedTextClassName,
+        )}
+      >
+        {props.childCount}
+      </Text>
+      <SymbolView
+        name={props.collapsed ? "chevron.right" : "chevron.down"}
+        size={10}
+        tintColorClassName={
+          props.selected ? selectedThreadRowColors.iconTintClassName : props.mutedIconTintClassName
+        }
+        type="monochrome"
+        weight="semibold"
+      />
+    </Pressable>
+  );
+}
+
 export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly outline?: ThreadGroupRow | undefined;
   readonly thread: EnvironmentThreadShell;
   readonly variant: ThreadListV2Variant;
+  /** Sits under the thread above it, which the user or an agent nested it under. */
+  readonly nested?: boolean;
+  /** How many threads are nested under this one, set only when some are. */
+  readonly nestedChildCount?: number;
+  readonly nestedCollapsed?: boolean;
+  readonly onToggleNestedGroup?: (thread: EnvironmentThreadShell) => void;
   readonly hasQueuedMessages?: boolean;
   readonly snoozed?: boolean;
   readonly pinned?: boolean;
@@ -1282,6 +1331,18 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const rowAccessibilityLabel = props.outline?.heading
     ? `${props.outline.heading}, ${threadAccessibilityLabel}`
     : threadAccessibilityLabel;
+  const { onToggleNestedGroup } = props;
+  const nestedGroupToggle =
+    props.nestedChildCount !== undefined && onToggleNestedGroup !== undefined ? (
+      <NestedGroupToggle
+        childCount={props.nestedChildCount}
+        collapsed={props.nestedCollapsed === true}
+        selected={selected}
+        mutedTextClassName={rowAppearance.tertiaryForegroundClassName}
+        mutedIconTintClassName={rowAppearance.mutedIconTintClassName}
+        onToggle={() => onToggleNestedGroup(thread)}
+      />
+    ) : null;
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
@@ -1445,9 +1506,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         : [],
     [gt, props.pinningSupported, thread.pinnedAt],
   );
-  const autoSettleMenuItems = useMemo<MenuAction[]>(
-    () =>
-      props.autoSettleOptOutSupported
+  const notificationsToggleSupported = supportsThreadNotificationsToggle(thread);
+  const notificationsOn = thread.notifications !== "off";
+  const behaviorMenuItems = useMemo<MenuAction[]>(
+    () => [
+      ...(props.autoSettleOptOutSupported
         ? [
             {
               id: "auto-settle",
@@ -1467,8 +1530,36 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               ],
             } satisfies MenuAction,
           ]
-        : [],
-    [gt, props.autoSettleOptOutSupported, thread.autoSettleDisabledAt],
+        : []),
+      ...(notificationsToggleSupported
+        ? [
+            {
+              id: "notifications",
+              title: gt`Notifications`,
+              image: "bell",
+              subactions: [
+                {
+                  id: "notifications:on",
+                  title: gt({ context: "thread notifications" })`On`,
+                  state: notificationsOn ? "on" : "off",
+                },
+                {
+                  id: "notifications:off",
+                  title: gt({ context: "thread notifications" })`Off`,
+                  state: notificationsOn ? "off" : "on",
+                },
+              ],
+            } satisfies MenuAction,
+          ]
+        : []),
+    ],
+    [
+      gt,
+      props.autoSettleOptOutSupported,
+      thread.autoSettleDisabledAt,
+      notificationsToggleSupported,
+      notificationsOn,
+    ],
   );
   const canTurnIntoProject = canTurnThreadIntoProject(thread);
   const secondaryMetaItems = useMemo<MenuAction[]>(
@@ -1570,7 +1661,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       secondary: secondaryMetaItems,
       handOff: handOffActions,
     };
-    const trailingWithArchive = [...copyActions, ...autoSettleMenuItems, archiveAction];
+    const trailingWithArchive = [...copyActions, ...behaviorMenuItems, archiveAction];
     if (snoozedRow) {
       return layoutThreadListV2RowMenuActions(
         {
@@ -1637,7 +1728,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       m,
     );
   }, [
-    autoSettleMenuItems,
+    behaviorMenuItems,
     canShareWithGuest,
     canContinueElsewhere,
     canMoveWorkspace,
@@ -1670,6 +1761,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       if (nativeEvent.event === "unpin") handleUnpin();
       if (nativeEvent.event === "auto-settle:enabled") handleSetAutoSettle(true);
       if (nativeEvent.event === "auto-settle:disabled") handleSetAutoSettle(false);
+      if (nativeEvent.event === "notifications:on") void setThreadNotifications(thread, "on");
+      if (nativeEvent.event === "notifications:off") void setThreadNotifications(thread, "off");
       if (nativeEvent.event === "arrange") appAtomRegistry.set(threadArrangementOpenAtom, true);
       if (nativeEvent.event === "move-up") handleMoveUp();
       if (nativeEvent.event === "move-down") handleMoveDown();
@@ -1889,7 +1982,22 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   };
   const showsError =
     (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
-  const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
+  const mutedNotificationIcon = notificationsOn ? null : (
+    <SymbolView
+      name="bell.slash"
+      size={11}
+      tintColorClassName={rowAppearance.mutedIconTintClassName}
+      type="monochrome"
+      accessibilityLabel={gt`Notifications off`}
+    />
+  );
+  const hasTopTrailing = Boolean(
+    props.hasQueuedMessages ||
+    pinnedRow ||
+    hostPressure ||
+    nestedGroupToggle ||
+    mutedNotificationIcon,
+  );
   const statusNode = pendingSync ? (
     <Text className={cn("text-xs", rowItemContent.tone.time)}>{pendingLabel}</Text>
   ) : showsWoke ? (
@@ -1934,6 +2042,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         hasTopTrailing ? (
           <>
             {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
+            {nestedGroupToggle}
+            {mutedNotificationIcon}
             {pinnedRow ? (
               <SymbolView
                 name="pin"
@@ -2252,6 +2362,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           {showsSlimIssues
             ? threadRowItemNode({ id: "issues", form: null, key: "issues" }, rowItemContent)
             : null}
+          {nestedGroupToggle}
+          {mutedNotificationIcon}
           {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
           {inFolder && statusNode ? (
             fadeCard ? (
@@ -2298,11 +2410,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       </RowPressable>
     );
 
+  const nestedStyle = props.nested ? NESTED_ROW_STYLE : undefined;
   if (props.preview || selectionMode || !canSwipe)
-    return <View style={rowAppearance.swipeContainerStyle}>{rowContent(() => {})}</View>;
+    return (
+      <View style={[rowAppearance.swipeContainerStyle, nestedStyle]}>{rowContent(() => {})}</View>
+    );
 
   return (
-    <View collapsable={false}>
+    <View collapsable={false} style={nestedStyle}>
       {customSnoozeOpen && (
         <CustomSnoozeSheet onClose={() => setCustomSnoozeOpen(false)} onSnooze={handleSnooze} />
       )}

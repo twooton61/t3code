@@ -8,6 +8,7 @@ import {
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { canSnooze, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { shownNestedDescendants } from "@t3tools/client-runtime/state/thread-nesting";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
@@ -15,6 +16,7 @@ import {
   EnvironmentId,
   type ScopedThreadRef,
   ThreadId,
+  type ThreadNotifications,
   sessionGrantsScope,
 } from "@t3tools/contracts";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
@@ -330,6 +332,13 @@ export function useThreadActions() {
   const setThreadAutoSettleMutation = useOrchestrationCommand(threadEnvironment.setAutoSettle, {
     reportFailure: false,
   });
+  const nestThreadMutation = useOrchestrationCommand(threadEnvironment.nest, {
+    reportFailure: false,
+  });
+  const setThreadNotificationsMutation = useOrchestrationCommand(
+    threadEnvironment.setNotifications,
+    { reportFailure: false },
+  );
   const reorderPinnedThreadMutation = useOrchestrationCommand(threadEnvironment.reorderPin, {
     reportFailure: false,
   });
@@ -1089,10 +1098,33 @@ export function useThreadActions() {
       );
     }
     ThreadUndo.invalidate("snooze", scopedThreadKey(target));
-    return unsnoozeThreadMutation({
+    // Nested threads snoozed with this one, to the same wake time, wake with it.
+    const parent = resolveThreadTarget(target)?.thread;
+    const snoozedWith =
+      parent?.snoozedUntil == null
+        ? []
+        : shownNestedDescendants(parent, readThreadShells()).filter(
+            (thread) => thread.snoozedUntil === parent.snoozedUntil,
+          );
+    const result = await unsnoozeThreadMutation({
       environmentId: target.environmentId,
       input: { threadId: target.threadId, reason: "user" },
     });
+    if (result._tag === "Success") {
+      await Promise.all(
+        snoozedWith.map((thread) => {
+          ThreadUndo.invalidate(
+            "snooze",
+            scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+          );
+          return unsnoozeThreadMutation({
+            environmentId: thread.environmentId,
+            input: { threadId: thread.id, reason: "user" },
+          });
+        }),
+      );
+    }
+    return result;
   };
 
   const snoozeThread = async (target: ScopedThreadRef, snoozedUntil: string) => {
@@ -1125,6 +1157,24 @@ export function useThreadActions() {
     if (result._tag !== "Success") {
       action.finish();
       return result;
+    }
+    // Nested threads snooze with their parent, so the group stays together in Snoozed.
+    if (resolved) {
+      const now = new Date().toISOString();
+      await Promise.all(
+        shownNestedDescendants(resolved.thread, readThreadShells())
+          .filter((thread) => canSnooze(thread, { now }))
+          .map((thread) => {
+            ThreadUndo.invalidate(
+              "snooze",
+              scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+            );
+            return snoozeThreadMutation({
+              environmentId: thread.environmentId,
+              input: { threadId: thread.id, snoozedUntil },
+            });
+          }),
+      );
     }
     showThreadUndoNotice({
       action: "Snoozed",
@@ -1218,6 +1268,16 @@ export function useThreadActions() {
     reorderActiveThread,
     markThreadUnread,
     setThreadAutoSettle,
+    nestThread: (target: ScopedThreadRef, parentThreadId: ThreadId | null) =>
+      nestThreadMutation({
+        environmentId: target.environmentId,
+        input: { threadId: target.threadId, parentThreadId },
+      }),
+    setThreadNotifications: (target: ScopedThreadRef, notifications: ThreadNotifications) =>
+      setThreadNotificationsMutation({
+        environmentId: target.environmentId,
+        input: { threadId: target.threadId, notifications },
+      }),
     turnThreadIntoProject: (target: ScopedThreadRef) =>
       createProjectFromThread({
         environmentId: target.environmentId,

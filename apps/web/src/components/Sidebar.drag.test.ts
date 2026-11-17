@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 import { type CollisionDetection } from "@dnd-kit/core";
 import type { SortingStrategy } from "@dnd-kit/sortable";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   createSidebarCollisionDetection,
   createSidebarSortingStrategy,
+  resolveSidebarNestDrag,
   restrictBelowSidebarLabel,
   restrictCarriedRowsToScrollContent,
+  SIDEBAR_NEST_DRAG_OFFSET,
 } from "./Sidebar.drag";
 import {
   resolveSidebarDropTarget,
@@ -552,5 +556,50 @@ describe("carried group rows", () => {
   it("lets a group whose members already run past the fold follow the pointer", () => {
     expect(apply(40, 0).y).toBe(40);
     expect(apply(-40, 0).y).toBe(-40);
+  });
+});
+
+describe("resolveSidebarNestDrag", () => {
+  const environmentId = EnvironmentId.make("env-a");
+  const nestable = (id: string, parent: string | null = null, env = environmentId) => ({
+    id: ThreadId.make(id),
+    environmentId: env,
+    nestedUnderThreadId: parent === null ? null : ThreadId.make(parent),
+  });
+  const coordinator = nestable("coordinator");
+  const worker = nestable("worker", "coordinator");
+  const helper = nestable("helper", "worker");
+  const loose = nestable("loose");
+  const remote = nestable("remote", null, EnvironmentId.make("env-b"));
+  const keyOf = (thread: ReturnType<typeof nestable>) =>
+    scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+  const threadByKey = new Map(
+    [coordinator, worker, helper, loose, remote].map((thread) => [keyOf(thread), thread]),
+  );
+  const drag = (active: ReturnType<typeof nestable>, offsetX: number, over: typeof active | null) =>
+    resolveSidebarNestDrag({
+      active,
+      offsetX,
+      overKey: over === null ? null : keyOf(over),
+      threadByKey,
+    });
+
+  it("reorders until the drag moves far enough sideways", () => {
+    expect(drag(loose, SIDEBAR_NEST_DRAG_OFFSET - 1, coordinator)).toBeNull();
+    expect(drag(worker, 1 - SIDEBAR_NEST_DRAG_OFFSET, null)).toBeNull();
+  });
+
+  it("nests under the row beneath the pointer only when that makes no loop", () => {
+    const right = SIDEBAR_NEST_DRAG_OFFSET;
+    expect(drag(loose, right, worker)).toEqual({ kind: "nest", parentKey: keyOf(worker) });
+    expect(drag(coordinator, right, helper)).toEqual({ kind: "nest", parentKey: null });
+    expect(drag(worker, right, coordinator)).toEqual({ kind: "nest", parentKey: null });
+    expect(drag(loose, right, remote)).toEqual({ kind: "nest", parentKey: null });
+    expect(drag(loose, right, null)).toEqual({ kind: "nest", parentKey: null });
+  });
+
+  it("moves only a nested thread to the top level when dragged left", () => {
+    expect(drag(worker, -SIDEBAR_NEST_DRAG_OFFSET, null)).toEqual({ kind: "unnest" });
+    expect(drag(loose, -SIDEBAR_NEST_DRAG_OFFSET, null)).toBeNull();
   });
 });
