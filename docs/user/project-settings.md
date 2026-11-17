@@ -16,6 +16,7 @@ Use the **"Applying settings for …"** selector at the top of Settings (web/des
 
 - **Pin**: Pinned projects sort first in project pickers, the command palette, the sidebar filter, and mobile (`mod+shift+p` on a highlighted row, or **Settings → Projects**).
 - **Archive**: Archive finished projects in **Settings → Projects** (mobile: **Settings → Projects → Organize**). Archived projects leave pickers while keeping their threads, settings, and files; unarchive anytime from Settings.
+- **Shortcut**: Choose a project under **Shortcut** in **Settings → Projects** to keep it on a fixed row in the **New thread in...** list, so `mod+1` always picks it and the list opens with that project highlighted. Projects without a shortcut fill the open rows in their usual order. Shortcuts are saved on the server, so every device connected to it uses the same ones.
 - Pinning or archiving a project that exists on multiple machines requires all of those machines to be connected.
 
 ## Project icons and multi-repo projects

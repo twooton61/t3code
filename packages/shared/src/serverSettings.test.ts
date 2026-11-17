@@ -107,6 +107,15 @@ describe("serverSettings helpers", () => {
       logsAfterDays: 30,
     });
   });
+  it("replaces project shortcut slots so a cleared slot does not survive", () => {
+    const assigned = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      projectShortcutSlots: { "1": "env:/dotfiles", "2": "env:/site" },
+    });
+    expect(
+      applyServerSettingsPatch(assigned, { projectShortcutSlots: { "2": "env:/site" } })
+        .projectShortcutSlots,
+    ).toEqual({ "2": "env:/site" });
+  });
 
   it("keeps a source control host's saved tokens when a patch sets another host's token", () => {
     const reference = { provider: "vault", reference: "github/token" };

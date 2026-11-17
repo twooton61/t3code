@@ -7,7 +7,18 @@ import { useEnvironmentsWithScope } from "../../state/session";
 import { mapAtomCommandResult, settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
-import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
+import {
+  THREAD_JUMP_KEYBINDING_COMMANDS,
+  type EnvironmentId,
+  type SidebarProjectGroupingMode,
+} from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { shortcutLabelForCommand } from "../../keybindings";
+import {
+  primaryServerKeybindingsAtom,
+  projectShortcutEnvironmentIdAtom,
+  projectShortcutSlotsAtom,
+} from "../../state/server";
 import {
   checkProjectAccess,
   reportProjectFailure,
@@ -21,7 +32,11 @@ import { T, useGT, useMessages, plural, part } from "gt-react";
 
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { releaseProjectDraftUploads } from "../../lib/composerDraftUploads";
-import { persistClientSettingsUpdate, useClientSettings } from "../../hooks/useSettings";
+import {
+  persistClientSettingsUpdate,
+  useClientSettings,
+  useUpdateEnvironmentSettings,
+} from "../../hooks/useSettings";
 import { readLocalApi } from "../../localApi";
 import {
   derivePhysicalProjectKey,
@@ -29,7 +44,10 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
   PROJECT_GROUPING_MODE_LABELS,
+  PROJECT_SHORTCUT_SLOTS,
+  projectShortcutSlotOf,
   withProjectGroupingOverride,
+  withProjectShortcutSlot,
   type SidebarProjectGroupMember,
   type SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
@@ -160,6 +178,65 @@ interface ProjectSelection {
   readonly environmentId: EnvironmentId | null;
   readonly checkoutKey: string | null;
   readonly memberKeys: ReadonlyArray<string>;
+}
+
+function ProjectShortcutSelect({ members }: { members: ReadonlyArray<SidebarProjectGroupMember> }) {
+  const projectKeys = members.map((member) => member.physicalProjectKey);
+  const slots = useAtomValue(projectShortcutSlotsAtom);
+  const updateSettings = useUpdateEnvironmentSettings(
+    useAtomValue(projectShortcutEnvironmentIdAtom),
+  );
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const groups = useSettingsProjectGroups();
+  const selection = projectShortcutSlotOf(slots, projectKeys);
+  const gt = useGT();
+  const slotLabel = (slot: number) =>
+    shortcutLabelForCommand(keybindings, THREAD_JUMP_KEYBINDING_COMMANDS[slot - 1] ?? null) ??
+    `Shortcut ${slot}`;
+  const holderName = (slot: number) => {
+    const projectKey = slots[String(slot)];
+    if (projectKey === undefined || projectKeys.includes(projectKey)) return null;
+    return (
+      groups.find((group) =>
+        group.memberProjects.some((member) => member.physicalProjectKey === projectKey),
+      )?.displayName ?? null
+    );
+  };
+  return (
+    <Select
+      value={selection === null ? "none" : String(selection)}
+      onValueChange={(value) => {
+        const slot = value === "none" ? null : Number(value);
+        if (slot !== null && !PROJECT_SHORTCUT_SLOTS.includes(slot)) return;
+        updateSettings({
+          projectShortcutSlots: withProjectShortcutSlot(slots, projectKeys, slot),
+        });
+      }}
+    >
+      <SelectTrigger size="sm" aria-label={gt`New thread picker shortcut`}>
+        <SelectValue>
+          {selection === null
+            ? gt({ context: "project shortcut" })`Automatic`
+            : slotLabel(selection)}
+        </SelectValue>
+      </SelectTrigger>
+      <SelectPopup align="end" alignItemWithTrigger={false}>
+        <SelectItem hideIndicator value="none">
+          {gt({ context: "project shortcut" })`Automatic`}
+        </SelectItem>
+        {PROJECT_SHORTCUT_SLOTS.map((slot) => {
+          const holder = holderName(slot);
+          return (
+            <SelectItem hideIndicator key={slot} value={String(slot)}>
+              {holder
+                ? gt`${{ shortcut: slotLabel(slot) }} (replaces ${{ project: holder }})`
+                : slotLabel(slot)}
+            </SelectItem>
+          );
+        })}
+      </SelectPopup>
+    </Select>
+  );
 }
 
 function sameProjectSelection(a: ProjectSelection | null, b: ProjectSelection): boolean {
@@ -646,6 +723,11 @@ function ProjectDetail({
                 </Button>
               </div>
             }
+          />
+          <SettingsRow
+            title={gt`Shortcut`}
+            description={gt`Its number in the New thread picker. Projects without one fill the open numbers.`}
+            control={<ProjectShortcutSelect members={allMembers} />}
           />
           {canOrganize ? (
             <>

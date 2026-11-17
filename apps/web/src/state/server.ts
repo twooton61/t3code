@@ -123,30 +123,42 @@ export const primaryServerProvidersAtom = Atom.make(
     get(primaryServerConfigAtom)?.providers ?? EMPTY_SERVER_PROVIDERS,
 ).pipe(Atom.withLabel("web-primary-server-providers"));
 
-/** Without a primary, global shortcuts follow unscoped Settings. */
-export function createShortcutKeybindingsAtom(input: {
+interface ShortcutSourceInput {
   readonly primaryEnvironmentIdAtom: Atom.Atom<EnvironmentId | null>;
   readonly localEnvironmentIdAtom: Atom.Atom<EnvironmentId | null>;
   readonly primaryConfigAtom: Atom.Atom<ServerConfig | null>;
   readonly environmentsAtom: Atom.Atom<
     ReadonlyMap<EnvironmentId, Pick<EnvironmentPresentation, "connection" | "serverConfig">>
   >;
-}) {
-  // Selected before merging, so unrelated config updates keep the merged array.
-  const customAtom = Atom.make((get) => {
-    if (get(input.primaryEnvironmentIdAtom) !== null) {
+}
+
+/** Without a primary, global shortcuts follow unscoped Settings. */
+function createShortcutSourceAtom(input: ShortcutSourceInput) {
+  return Atom.make((get) => {
+    const primaryEnvironmentId = get(input.primaryEnvironmentIdAtom);
+    if (primaryEnvironmentId !== null) {
       // A primary stays authoritative while its config loads.
-      return get(input.primaryConfigAtom)?.keybindings ?? null;
+      return { environmentId: primaryEnvironmentId, config: get(input.primaryConfigAtom) };
     }
     const environments = get(input.environmentsAtom);
     const localEnvironmentId = get(input.localEnvironmentIdAtom);
     const local = localEnvironmentId === null ? undefined : environments.get(localEnvironmentId);
-    const source =
-      local !== undefined && isConnectedWithConfig(local)
-        ? local
-        : [...environments.values()].find(isConnectedWithConfig);
-    return source?.serverConfig?.keybindings ?? null;
+    if (localEnvironmentId !== null && local !== undefined && isConnectedWithConfig(local)) {
+      return { environmentId: localEnvironmentId, config: local.serverConfig };
+    }
+    for (const [environmentId, environment] of environments) {
+      if (isConnectedWithConfig(environment)) {
+        return { environmentId, config: environment.serverConfig };
+      }
+    }
+    return null;
   });
+}
+
+export function createShortcutKeybindingsAtom(input: ShortcutSourceInput) {
+  const sourceAtom = createShortcutSourceAtom(input);
+  // Selected before merging, so unrelated config updates keep the merged array.
+  const customAtom = Atom.make((get) => get(sourceAtom)?.config?.keybindings ?? null);
   return Atom.make((get): ServerConfig["keybindings"] =>
     mergeWithDefaultKeybindings(get(customAtom) ?? []),
   );
@@ -175,12 +187,31 @@ const environmentConnectionsAtom = Atom.make((get) => {
   return environments;
 });
 
-export const primaryServerKeybindingsAtom = createShortcutKeybindingsAtom({
+const shortcutSourceInput: ShortcutSourceInput = {
   primaryEnvironmentIdAtom,
   localEnvironmentIdAtom,
   primaryConfigAtom: primaryServerConfigAtom,
   environmentsAtom: environmentConnectionsAtom,
-}).pipe(Atom.withLabel("web-primary-server-keybindings"));
+};
+
+export const primaryServerKeybindingsAtom = createShortcutKeybindingsAtom(shortcutSourceInput).pipe(
+  Atom.withLabel("web-primary-server-keybindings"),
+);
+
+const shortcutSourceAtom = createShortcutSourceAtom(shortcutSourceInput).pipe(
+  Atom.withLabel("web-shortcut-source"),
+);
+
+/** Project slots live beside the keybindings that pick them, so `mod+1` means the same project. */
+export const projectShortcutEnvironmentIdAtom = Atom.make(
+  (get) => get(shortcutSourceAtom)?.environmentId ?? null,
+).pipe(Atom.withLabel("web-project-shortcut-environment-id"));
+
+export const projectShortcutSlotsAtom = Atom.make(
+  (get): ServerSettings["projectShortcutSlots"] =>
+    get(shortcutSourceAtom)?.config?.settings.projectShortcutSlots ??
+    DEFAULT_SERVER_SETTINGS.projectShortcutSlots,
+).pipe(Atom.withLabel("web-project-shortcut-slots"));
 
 const EMPTY_ENVIRONMENT_THEMES: ReadonlyArray<EnvironmentTheme> = [];
 
