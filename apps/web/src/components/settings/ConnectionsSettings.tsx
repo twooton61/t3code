@@ -25,6 +25,7 @@ import {
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
+import { connectionStatusText } from "@t3tools/client-runtime/connection";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -89,8 +90,10 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Button } from "../ui/button";
+import { Badge } from "../ui/badge";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { type ServerClientSessionRecord } from "~/environments/primary";
+import { EnvironmentRow } from "./EnvironmentRow";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { useUiStateStore } from "~/uiStateStore";
 import {
@@ -1924,6 +1927,24 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           />
         ) : (
           <>
+            {primaryEnvironment ? (
+              <EnvironmentRow
+                kind={resolveEnvironmentMachineKind(primaryEnvironment.serverConfig)}
+                label={primaryEnvironment.label}
+                subtitle={gt`${{ status: connectionStatusText(primaryEnvironment.connection) }} · Hosts this app`}
+                below={
+                  primaryEnvironment.displayUrl ? (
+                    <p className="break-all text-xs text-muted-foreground">
+                      {primaryEnvironment.displayUrl}
+                    </p>
+                  ) : null
+                }
+              >
+                <Badge variant="secondary" size="sm">
+                  <T>Primary</T>
+                </Badge>
+              </EnvironmentRow>
+            ) : null}
             {listedEnvironments.map((environment, index) => {
               const showPinnedHeading = hasPinnedListedEnvironments && index === 0;
               const showOtherHeading =
