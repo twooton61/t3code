@@ -9,7 +9,9 @@ import type { MouseEvent } from "react";
 
 import { readIssueListPreferences } from "../components/issue/issueListPreferences";
 import { ISSUES_PANEL_REF, PULL_REQUESTS_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
-import { useProjects, useServerConfigs } from "../state/entities";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { readProjects } from "../state/entities";
+import { environmentPresentations } from "../state/presentation";
 
 /**
  * Opens an issue link beside the thread, and says whether it did. Anything else — a host no
@@ -27,23 +29,24 @@ export function useOpenIssueLink(
   > &
     Partial<Pick<MouseEvent<HTMLElement>, "shiftKey" | "altKey">>,
   targetUrl: string,
-  targetEnvironmentId?: EnvironmentId,
+  target?: EnvironmentId | ScopedThreadRef,
   trackers?: IssueTrackerConnectionList,
 ) => boolean {
-  const allProjects = useProjects();
-  const serverConfigs = useServerConfigs();
   const navigate = useNavigate();
-  return (event, targetUrl, targetEnvironmentId, trackers) => {
-    // Shift and Alt keep their browser meaning (new window, download), as on commit links.
+  return (event, targetUrl, destination, trackers) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
-    const resolvedPanelRef = panelRef ?? threadRef;
+    const resolvedThreadRef = typeof destination === "object" ? destination : threadRef;
+    const resolvedPanelRef = panelRef ?? resolvedThreadRef;
     // A list page's panel ref is a placeholder, not an environment; the link names its own.
-    const environmentId = threadRef?.environmentId ?? targetEnvironmentId;
+    const environmentId =
+      resolvedThreadRef?.environmentId ??
+      (typeof destination === "string" ? destination : undefined);
     if (resolvedPanelRef === undefined || environmentId === undefined) return false;
+    const serverConfigs = appAtomRegistry.get(environmentPresentations.serverConfigsAtom);
     if (serverConfigs.get(environmentId)?.environment.capabilities.issues !== true) return false;
     const target = resolveIssueLinkTarget({
       url: targetUrl,
-      projects: allProjects.filter((project) => project.environmentId === environmentId),
+      projects: readProjects().filter((project) => project.environmentId === environmentId),
       trackers,
     });
     if (target === null) return false;

@@ -1,5 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import { beforeEach, vi } from "vite-plus/test";
 
 const { openExternalMock, writeTextMock } = vi.hoisted(() => ({
@@ -17,6 +19,8 @@ vi.mock("electron", () => ({
 }));
 
 import * as ElectronShell from "./ElectronShell.ts";
+
+const layer = ElectronShell.layer.pipe(Layer.provide(NodeServices.layer));
 
 describe("ElectronShell", () => {
   beforeEach(() => {
@@ -37,7 +41,7 @@ describe("ElectronShell", () => {
       assert.deepEqual(openExternalMock.mock.calls, [
         ["vscode://vscode-remote/ssh-remote+user%40example.com/home/user/project"],
       ]);
-    }).pipe(Effect.provide(ElectronShell.layer)),
+    }).pipe(Effect.provide(layer)),
   );
 
   it.effect("opens local editor file deep links", () =>
@@ -58,7 +62,7 @@ describe("ElectronShell", () => {
         openExternalMock.mock.calls,
         urls.map((url) => [url]),
       );
-    }).pipe(Effect.provide(ElectronShell.layer)),
+    }).pipe(Effect.provide(layer)),
   );
 
   it.effect("does not open editor URLs that are not absolute local file links", () =>
@@ -86,7 +90,7 @@ describe("ElectronShell", () => {
 
       assert.deepEqual(results, Array(12).fill(false));
       assert.equal(openExternalMock.mock.calls.length, 0);
-    }).pipe(Effect.provide(ElectronShell.layer)),
+    }).pipe(Effect.provide(layer)),
   );
 
   it.effect("does not open editor URLs that mix up link shapes", () =>
@@ -104,7 +108,7 @@ describe("ElectronShell", () => {
 
       assert.deepEqual(results, [false, false, false, false, false]);
       assert.equal(openExternalMock.mock.calls.length, 0);
-    }).pipe(Effect.provide(ElectronShell.layer)),
+    }).pipe(Effect.provide(layer)),
   );
 
   it.effect("does not open unsafe external URLs", () =>
@@ -114,6 +118,6 @@ describe("ElectronShell", () => {
 
       assert.equal(result, false);
       assert.equal(openExternalMock.mock.calls.length, 0);
-    }).pipe(Effect.provide(ElectronShell.layer)),
+    }).pipe(Effect.provide(layer)),
   );
 });

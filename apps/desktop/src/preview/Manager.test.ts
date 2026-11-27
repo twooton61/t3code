@@ -30,6 +30,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
+import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as BrowserSession from "./BrowserSession.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import * as PreviewManager from "./Manager.ts";
@@ -51,6 +52,45 @@ describe("previewWindowOpenAction", () => {
     expect(
       PreviewManager.previewWindowOpenAction(details({ url: "http://localhost:5173/auth" })),
     ).toBe("popup");
+  });
+
+  it("opens HTTP links in preview tabs", () => {
+    for (const disposition of ["foreground-tab", "background-tab"] as const) {
+      expect(PreviewManager.previewWindowOpenAction(details({ disposition }))).toBe("new-tab");
+    }
+    expect(
+      PreviewManager.previewWindowOpenAction({
+        ...details({ disposition: "background-tab" }),
+        shiftClick: true,
+      }),
+    ).toBe("new-tab");
+  });
+
+  it("opens Ctrl/Cmd+Shift-clicked links in the system browser", () => {
+    expect(
+      PreviewManager.previewWindowOpenAction({
+        ...details({ disposition: "foreground-tab" }),
+        shiftClick: true,
+      }),
+    ).toBe("external");
+  });
+
+  it("opens an explicit external link only after guest input", () => {
+    const externalLink = {
+      ...details({ disposition: "foreground-tab" }),
+      frameName: "t3-external-browser",
+    };
+    expect(PreviewManager.previewWindowOpenAction({ ...externalLink, userActivated: true })).toBe(
+      "external",
+    );
+    expect(PreviewManager.previewWindowOpenAction(externalLink)).toBe("deny");
+    expect(
+      PreviewManager.previewWindowOpenAction({
+        ...externalLink,
+        url: "file:///tmp/example.html",
+        userActivated: true,
+      }),
+    ).toBe("deny");
   });
 
   it("does not hand a window to schemes that cannot be hardened", () => {
@@ -199,6 +239,7 @@ const managerLayer = (
       }),
     ),
     Layer.provideMerge(DesktopBrowserHost.layer),
+    Layer.provideMerge(Layer.mock(ElectronShell.ElectronShell)({})),
     Layer.provideMerge(layerBrowserSession),
     Layer.provideMerge(
       Layer.mock(ElectronDialog.ElectronDialog)({

@@ -66,6 +66,7 @@ import { msg } from "gt-i18n";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
+import * as ElectronShell from "../electron/ElectronShell.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import {
@@ -399,8 +400,19 @@ const nextZoomLevel = (current: number, direction: "in" | "out"): number => {
 type Listener = (tabId: string, state: PreviewTabState) => Effect.Effect<void>;
 
 type PreviewInputSignal =
-  | { readonly kind: "pointer"; readonly x: number; readonly y: number; readonly button: number }
-  | { readonly kind: "key"; readonly key: string; readonly code: string };
+  | {
+      readonly kind: "pointer";
+      readonly x: number;
+      readonly y: number;
+      readonly button: number;
+      readonly shiftKey?: boolean;
+    }
+  | {
+      readonly kind: "key";
+      readonly key: string;
+      readonly code: string;
+      readonly shiftKey?: boolean;
+    };
 
 interface ManagedListeners {
   readonly attachmentId: symbol;
@@ -486,6 +498,8 @@ const decodePageShortcutKeys = Schema.decodeUnknownOption(
 
 // about:blank inherits relaxed guest preferences; external editor schemes must reach the OS handler.
 const POPUP_PROTOCOLS = new Set(["http:", "https:"]);
+const EXTERNAL_BROWSER_TARGET = "t3-external-browser";
+const EXTERNAL_LINK_ACTIVATION_MS = 750;
 
 // Main-process loadURL bypasses Chromium's renderer-side restrictions on local and inline URLs.
 const IN_PLACE_DENIED_PROTOCOLS = new Set([
@@ -510,20 +524,31 @@ const POPUP_WINDOW_OPTIONS = {
 
 /**
  * OAuth needs a surviving popup opener. `blob:`, app links (behind the session's `openExternal`
- * prompt) and form POSTs stay in place.
+ * prompt) and form POSTs stay in place. Ctrl/Cmd+Shift+click opens the system browser:
+ * Chromium reports it as `foreground-tab`, like a plain `target="_blank"` click, so the
+ * click's Shift tells them apart.
  */
 export const previewWindowOpenAction = (details: {
   readonly url: string;
   readonly disposition: Electron.HandlerDetails["disposition"];
+  readonly frameName?: string;
   readonly postBody?: Electron.PostBody;
-}): "popup" | "new-tab" | "navigate" | "deny" => {
+  readonly shiftClick?: boolean;
+  readonly userActivated?: boolean;
+}): "popup" | "new-tab" | "external" | "navigate" | "deny" => {
   const protocol = URL.parse(details.url)?.protocol;
   // MSAL redirects on a denied blank popup; navigating the tab would destroy that fallback.
   if (protocol === undefined || IN_PLACE_DENIED_PROTOCOLS.has(protocol)) return "deny";
+  if (details.frameName === EXTERNAL_BROWSER_TARGET) {
+    return POPUP_PROTOCOLS.has(protocol) && !details.postBody && details.userActivated
+      ? "external"
+      : "deny";
+  }
   if (!POPUP_PROTOCOLS.has(protocol)) return "navigate";
   if (details.disposition === "new-window") return "popup";
-  return !details.postBody &&
-    (details.disposition === "foreground-tab" || details.disposition === "background-tab")
+  if (details.postBody) return "navigate";
+  if (details.disposition === "foreground-tab" && details.shiftClick) return "external";
+  return details.disposition === "foreground-tab" || details.disposition === "background-tab"
     ? "new-tab"
     : "navigate";
 };
@@ -590,6 +615,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const browserSession = yield* BrowserSession.BrowserSession;
   const electronDialog = yield* ElectronDialog.ElectronDialog;
   const passkeys = yield* PreviewPasskeys.PreviewPasskeys;
+  const electronShell = yield* ElectronShell.ElectronShell;
   const context = yield* Effect.context<never>();
   const runFork = Effect.runForkWith(context);
   const runPromise = Effect.runPromiseWith(context);
@@ -1605,13 +1631,19 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         }),
       );
     };
+    // Electron's mouse events omit modifiers, so the page's own input events report Shift.
+    let shiftClick = false;
+    // Native input also reaches the host when a link lives in a cross-origin iframe.
+    let lastLinkActivation = -Infinity;
     const humanInput = (_event: unknown, rawSignal?: unknown): void => {
+      shiftClick = isPreviewInputSignal(rawSignal) && rawSignal.shiftKey === true;
       runFork(handleHumanInput(rawSignal));
     };
     // Chromium navigates the outermost WebContents (the host app) on thumb buttons, even from guest iframes.
     const beforeMouse = (event: Electron.Event, mouse: Electron.MouseInputEvent): void => {
       // Electron reports thumb buttons as "back" and "forward", which its typings omit.
       const button: string | undefined = mouse.button;
+      if (mouse.type === "mouseUp" && button === "left") lastLinkActivation = performance.now();
       if (button !== "back" && button !== "forward") return;
       if (mouse.type !== "mouseDown" && mouse.type !== "mouseUp") return;
       event.preventDefault();
@@ -1676,6 +1708,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       matchForwardedShortcut(keys, false) ??
       (keys.key.toLowerCase() === "i\u0307" ? matchForwardedShortcut(keys, true) : undefined);
     const beforeInput = (event: Electron.Event, input: Electron.Input): void => {
+      if (input.type === "keyDown" && input.key === "Enter" && !input.isAutoRepeat) {
+        lastLinkActivation = performance.now();
+      }
       syncMenuShortcuts(wc, input);
       const host = wc.hostWebContents;
       const forwarded =
@@ -1782,7 +1817,15 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.ipc.on(PAGE_UNHANDLED_SHORTCUT_CHANNEL, pageUnhandledShortcut);
         detachPasskeys = passkeys.attachGuest(wc);
         wc.setWindowOpenHandler((details) => {
-          const action = previewWindowOpenAction(details);
+          const userActivated =
+            performance.now() - lastLinkActivation < EXTERNAL_LINK_ACTIVATION_MS;
+          const action = previewWindowOpenAction({ ...details, shiftClick, userActivated });
+          shiftClick = false;
+          lastLinkActivation = -Infinity;
+          if (action === "external") {
+            runFork(electronShell.openExternal(details.url));
+            return { action: "deny" };
+          }
           if (action === "popup") {
             return { action: "allow", overrideBrowserWindowOptions: POPUP_WINDOW_OPTIONS };
           }

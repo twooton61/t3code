@@ -359,6 +359,7 @@ function layerTest(input: {
               input.openedExternalUrls?.push(url);
               return true;
             }).pipe(Effect.tap(() => input.onExternalOpen?.(url) ?? Effect.void)),
+          openExternalInNewWindow: () => Effect.succeed(true),
           openSystemSettings: () => Effect.succeed(true),
           copyText: input.onCopyText ?? (() => Effect.void),
           showItemInFolder: () => Effect.void,
@@ -448,6 +449,24 @@ describe("DesktopWindow", () => {
         navigationUrl: "data:text/html,other",
       }),
     );
+  });
+
+  it("asks for a new browser window only for Shift link clicks", () => {
+    const cases = [
+      // Shift+click
+      [{ disposition: "new-window", features: "", shiftHeld: true }, true],
+      // Ctrl+Shift+click
+      [{ disposition: "foreground-tab", features: "", shiftHeld: true }, true],
+      // Plain click on a target="_blank" link
+      [{ disposition: "foreground-tab", features: "", shiftHeld: false }, false],
+      // Ctrl+click
+      [{ disposition: "background-tab", features: "", shiftHeld: false }, false],
+      // Script window.open with features
+      [{ disposition: "new-window", features: "noopener,noreferrer", shiftHeld: true }, false],
+    ] as const;
+    for (const [input, expected] of cases) {
+      assert.equal(DesktopWindow.wantsNewBrowserWindow(input), expected, JSON.stringify(input));
+    }
   });
 
   it.effect(

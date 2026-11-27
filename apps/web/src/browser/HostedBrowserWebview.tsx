@@ -384,7 +384,11 @@ export function HostedBrowserWebview(props: {
     <div
       ref={wrapperRef}
       id={browserSurfaceElementId(runtimeTabId)}
-      className="fixed overflow-hidden bg-muted/35"
+      className={cn(
+        "fixed overflow-hidden bg-muted/35",
+        // Keep the guest capturable without showing it through the transparent Linux window.
+        !active && renderingActive && "[.electron-linux_&]:opacity-0",
+      )}
       style={{ ...wrapperStyle, overscrollBehavior: "contain" }}
       onScroll={syncContentPresentation}
       onMouseDown={preventThumbButtonFocus}

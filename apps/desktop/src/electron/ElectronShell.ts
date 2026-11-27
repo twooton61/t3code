@@ -5,12 +5,18 @@ import {
   remoteSchemeForEditor,
   type SystemSettingsPane,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as Electron from "electron";
+
+import { openUrlInNewBrowserWindow } from "./LinuxBrowserWindow.ts";
 
 // Remote editor deep links and local editor file links must reach the OS handler.
 const SAFE_WEB_PROTOCOLS = new Set(["http:", "https:"]);
@@ -77,40 +83,59 @@ export class ElectronShell extends Context.Service<
   ElectronShell,
   {
     readonly openExternal: (rawUrl: unknown) => Effect.Effect<boolean>;
+    /** Asks the browser for a new window on Linux; elsewhere the same as `openExternal`. */
+    readonly openExternalInNewWindow: (rawUrl: unknown) => Effect.Effect<boolean>;
     readonly openSystemSettings: (pane: SystemSettingsPane) => Effect.Effect<boolean>;
     readonly copyText: (text: string) => Effect.Effect<void>;
     readonly showItemInFolder: (path: string) => Effect.Effect<void>;
   }
 >()("@t3tools/desktop/electron/ElectronShell") {}
 
+const openSafeExternalUrl = (externalUrl: string) =>
+  Electron.shell.openExternal(externalUrl).then(
+    () => true,
+    () => false,
+  );
+
 /** @public */
-export const make = ElectronShell.of({
-  openExternal: Effect.fn("ElectronShell.openExternal")(function (rawUrl) {
-    return Option.match(parseSafeExternalUrl(rawUrl), {
-      onNone: () => Effect.succeed(false),
-      onSome: (externalUrl) =>
-        Effect.promise(() =>
-          Electron.shell.openExternal(externalUrl).then(
-            () => true,
-            () => false,
-          ),
+export const make = Effect.gen(function* () {
+  const platform = yield* HostProcess.Platform;
+  const services = yield* Effect.context<
+    ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
+  >();
+  return ElectronShell.of({
+    openExternal: Effect.fn("ElectronShell.openExternal")(function (rawUrl) {
+      return Option.match(parseSafeExternalUrl(rawUrl), {
+        onNone: () => Effect.succeed(false),
+        onSome: (externalUrl) => Effect.promise(() => openSafeExternalUrl(externalUrl)),
+      });
+    }),
+    openExternalInNewWindow: Effect.fn("ElectronShell.openExternalInNewWindow")(function* (rawUrl) {
+      const externalUrl = parseSafeExternalUrl(rawUrl);
+      if (Option.isNone(externalUrl)) return false;
+      if (platform === "linux" && /^https?:/.test(externalUrl.value)) {
+        const opened = yield* openUrlInNewBrowserWindow(externalUrl.value).pipe(
+          Effect.provideContext(services),
+        );
+        if (opened) return true;
+      }
+      return yield* Effect.promise(() => openSafeExternalUrl(externalUrl.value));
+    }),
+    openSystemSettings: Effect.fn("ElectronShell.openSystemSettings")(function (pane) {
+      return Effect.promise(() =>
+        Electron.shell.openExternal(MAC_PERMISSION_SETTINGS_URLS[pane]).then(
+          () => true,
+          () => false,
         ),
-    });
-  }),
-  openSystemSettings: Effect.fn("ElectronShell.openSystemSettings")(function (pane) {
-    return Effect.promise(() =>
-      Electron.shell.openExternal(MAC_PERMISSION_SETTINGS_URLS[pane]).then(
-        () => true,
-        () => false,
-      ),
-    );
-  }),
-  copyText: Effect.fn("ElectronShell.copyText")(function (text) {
-    return Effect.promise(() => Electron.clipboard.writeText(text).catch(() => undefined));
-  }),
-  showItemInFolder: Effect.fn("ElectronShell.showItemInFolder")(function (path) {
-    return Effect.sync(() => Electron.shell.showItemInFolder(path));
-  }),
+      );
+    }),
+    copyText: Effect.fn("ElectronShell.copyText")(function (text) {
+      return Effect.promise(() => Electron.clipboard.writeText(text).catch(() => undefined));
+    }),
+    showItemInFolder: Effect.fn("ElectronShell.showItemInFolder")(function (path) {
+      return Effect.sync(() => Electron.shell.showItemInFolder(path));
+    }),
+  });
 });
 
-export const layer = Layer.succeed(ElectronShell, make);
+export const layer = Layer.effect(ElectronShell, make);

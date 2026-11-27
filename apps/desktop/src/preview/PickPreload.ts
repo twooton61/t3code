@@ -209,6 +209,7 @@ const reportHumanPointerInput = (event: PointerEvent): void => {
     x: event.clientX,
     y: event.clientY,
     button: event.button,
+    shiftKey: event.shiftKey,
   });
 };
 
@@ -218,6 +219,7 @@ const reportHumanKeyInput = (event: KeyboardEvent): void => {
     kind: "key",
     key: event.key,
     code: event.code,
+    shiftKey: event.shiftKey,
   });
 };
 

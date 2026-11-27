@@ -8,12 +8,15 @@ import {
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { type ComponentProps, useState } from "react";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { type ComponentProps, useEffect, useEffectEvent, useState } from "react";
 
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 
 import { isElectron } from "~/env";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
+import { useOpenIssueLink } from "~/lib/openIssueLink";
+import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
 import { useDesktopHostedPreviewSessions } from "~/components/preview/usePreviewSession";
 import {
   readActivePreviewSessions,
@@ -95,22 +98,38 @@ function startAnnotationThemeSync(preview: DesktopPreviewBridge): () => void {
   };
 }
 
-function openLinkInPreview({ tabId, url, background }: DesktopPreviewOpenLinkEvent): void {
-  const source = hostedBrowserSessions(
-    readActivePreviewSessions(),
-    appAtomRegistry.get(primaryEnvironmentIdAtom),
-  ).find((session) => session.runtimeTabId === tabId);
-  if (!source) return;
-  void openUrlInPreview({
-    threadRef: source.threadRef,
-    url,
-    openPreview: (input) => runAtomCommand(appAtomRegistry, previewEnvironment.open, input),
-    profileId: source.snapshot.profileId,
-    background,
+export function DesktopPreviewLinkCoordinator() {
+  const openChangeRequest = useOpenChangeRequestLink();
+  const openIssue = useOpenIssueLink();
+  const openLink = useEffectEvent(({ tabId, url, background }: DesktopPreviewOpenLinkEvent) => {
+    const source = hostedBrowserSessions(
+      readActivePreviewSessions(),
+      appAtomRegistry.get(primaryEnvironmentIdAtom),
+    ).find((session) => session.runtimeTabId === tabId);
+    if (!source) return;
+    if (!background) {
+      const event = { preventDefault() {}, stopPropagation() {}, metaKey: false, ctrlKey: false };
+      const opened =
+        sourceControlClients.parseChangeRequestUrl(url) !== null
+          ? openChangeRequest(event, url, source.threadRef)
+          : openIssue(event, url, source.threadRef);
+      if (opened) return;
+    }
+    void openUrlInPreview({
+      threadRef: source.threadRef,
+      url,
+      openPreview: (input) => runAtomCommand(appAtomRegistry, previewEnvironment.open, input),
+      profileId: source.snapshot.profileId,
+      background,
+    });
   });
+  const preview = window.desktopBridge?.preview;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to links opened by the Electron browser guest
+  useEffect(() => preview?.onOpenLink(openLink), [preview]);
+  return null;
 }
 
-/** App-lifetime listeners for the desktop preview bridge: annotation theme, agent pointer, links. */
+/** App-lifetime listeners for the desktop preview bridge. */
 export function startElectronBrowserHost(): () => void {
   const preview = window.desktopBridge?.preview;
   if (!preview) return () => {};
@@ -119,7 +138,6 @@ export function startElectronBrowserHost(): () => void {
     preview.onPointerEvent((event) => {
       useBrowserPointerStore.getState().apply(event);
     }),
-    preview.onOpenLink(openLinkInPreview),
     preview.onTunnelAccessRequest(({ requestId, environmentId }) => {
       void readPreviewTunnelUrl(environmentId).then((url) =>
         preview.resolveTunnelAccess(requestId, url),

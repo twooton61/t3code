@@ -312,6 +312,23 @@ export function isSameOriginRendererNavigation(input: {
   }
 }
 
+/**
+ * Chromium reports Shift+click as `new-window`, but Ctrl+Shift+click and a plain click on a
+ * `target="_blank"` link both as `foreground-tab`, so the held Shift tells those apart.
+ * Script `window.open` calls pass features and keep the default.
+ */
+export function wantsNewBrowserWindow(input: {
+  readonly disposition: string;
+  readonly features: string;
+  readonly shiftHeld: boolean;
+}): boolean {
+  if (input.features !== "") return false;
+  return (
+    input.disposition === "new-window" ||
+    (input.disposition === "foreground-tab" && input.shiftHeld)
+  );
+}
+
 function isRetryableDevelopmentRendererLoadFailure(input: {
   readonly applicationUrl: string;
   readonly errorCode: number;
@@ -822,11 +839,23 @@ export const make = Effect.gen(function* () {
       void runPromise(previewManager.prepareWebview(contents));
     });
 
+    let shiftHeld = false;
+    window.on("blur", () => {
+      shiftHeld = false;
+    });
     // Popups from every frame in this window arrive here without a caller, so only web links
     // pass. The app opens editors and other applications over IPC.
-    const openWebLink = ({ url }: { readonly url: string }) => {
+    const openWebLink = ({
+      url,
+      disposition,
+      features,
+    }: Pick<Electron.HandlerDetails, "url" | "disposition" | "features">) => {
       if (Option.isSome(ElectronShell.parseWebExternalUrl(url))) {
-        void runPromise(electronShell.openExternal(url));
+        void runPromise(
+          wantsNewBrowserWindow({ disposition, features, shiftHeld })
+            ? electronShell.openExternalInNewWindow(url)
+            : electronShell.openExternal(url),
+        );
       }
       return { action: "deny" } as const;
     };
@@ -985,6 +1014,7 @@ export const make = Effect.gen(function* () {
     }
     window.webContents.on("before-input-event", (event, input) => {
       quitShortcutHandler(event, input);
+      shiftHeld = input.key === "Shift" ? input.type === "keyDown" : input.shift;
       if (window.isDestroyed()) return;
       altMenuTap?.onKey(input);
       // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
