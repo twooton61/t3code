@@ -60,6 +60,7 @@ function panel(activeSurface: RightPanelSurface) {
     onAddFiles: noop,
     onAddPullRequest: noop,
     onAddPullRequests: noop,
+    onAddIssues: noop,
     onAddDevice: noop,
     browserAvailable: true,
     terminalAvailable: true,
@@ -67,6 +68,7 @@ function panel(activeSurface: RightPanelSurface) {
     filesAvailable: true,
     pullRequestAvailable: true,
     pullRequestsAvailable: true,
+    issuesAvailable: true,
     deviceAvailable: true,
     children: (
       <div data-testid="surface-content">
@@ -146,6 +148,7 @@ describe("add surface launcher", () => {
         activeSurfaceId={null}
         keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
         onAddFiles={onAddFiles}
+        issuesAvailable={false}
       >
         {null}
       </RightPanelTabs>,

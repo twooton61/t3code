@@ -86,7 +86,7 @@ import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
 import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";
 import { cn } from "~/lib/utils";
-import { issueStatePresentation } from "~/components/issue/issuePresentation";
+import { IssueGlyph, issueStatePresentation } from "~/components/issue/issuePresentation";
 import { issueEnvironment } from "~/state/issues";
 import {
   resolveShortcutCommand,
@@ -187,6 +187,7 @@ export interface RightPanelTabsProps {
   onAddFiles: () => void;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
+  onAddIssues: () => void;
   onAddDevice: () => void;
   /** Absent where subagents are not offered (e.g. non-thread pages). */
   onAddSubagents?: (() => void) | undefined;
@@ -198,6 +199,7 @@ export interface RightPanelTabsProps {
   filesAvailable: boolean;
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
+  issuesAvailable: boolean;
   deviceAvailable: boolean;
   subagentsAvailable?: boolean;
   subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
@@ -229,6 +231,7 @@ const SURFACE_DISABLED_REASONS = {
   diff: msg("Diff is only available for server threads in Git repositories."),
   pullRequest: msg("This thread's branch has no pull request yet."),
   pullRequests: msg("This thread has no linked items."),
+  issues: msg("Issues are only available for projects with issue tracking support."),
   device: msg("Devices are only available from a thread."),
   subagents: msg("This thread has no subagents yet."),
   sideChat: msg("Side chats start after the first message."),
@@ -256,6 +259,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
   diff: msg("Available for Git repositories."),
   pullRequest: msg("No pull request on this branch yet."),
   pullRequests: msg("No linked items available."),
+  issues: msg("Available for projects with issue tracking support."),
   device: msg("Available from a thread."),
   subagents: msg("No subagents in this thread yet."),
   sideChat: msg("Available after the first message."),
@@ -381,6 +385,7 @@ function RightPanelEmptyState(props: {
   onAddFiles: () => void;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
+  onAddIssues: () => void;
   onAddDevice: () => void;
   /** Absent where subagents are not offered. */
   onAddSubagents?: (() => void) | undefined;
@@ -392,6 +397,7 @@ function RightPanelEmptyState(props: {
   filesAvailable: boolean;
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
+  issuesAvailable: boolean;
   deviceAvailable: boolean;
   subagentsAvailable: boolean;
   sideChatAvailable: boolean;
@@ -451,6 +457,14 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.pullRequests),
       onPreload: preloadThreadPullRequestsPanel,
       onClick: props.onAddPullRequests,
+    },
+    {
+      label: msg("Issues"),
+      icon: IssueGlyph.issue,
+      shortcut: "I",
+      available: props.issuesAvailable,
+      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.issues),
+      onClick: props.onAddIssues,
     },
     {
       label: msg("Device"),
@@ -684,6 +698,8 @@ function surfaceTitle(
       return resolve(msg("Linked items"));
     case "subagents":
       return resolve(msg("Subagents"));
+    case "issues":
+      return resolve(msg("Issues"));
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
@@ -801,6 +817,8 @@ function SurfaceIcon({
           ) : null}
         </>
       );
+    case "issues":
+      return <IssueGlyph.issue className="size-3 shrink-0" />;
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
     case "thread":
@@ -1422,6 +1440,14 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       onClick: props.onAddPullRequests,
     },
     {
+      label: msg("Issues"),
+      icon: IssueGlyph.issue,
+      shortcut: "I",
+      available: props.issuesAvailable,
+      disabledReason: messages(SURFACE_DISABLED_REASONS.issues),
+      onClick: props.onAddIssues,
+    },
+    {
       label: msg("Device"),
       icon: Smartphone,
       shortcut: "M",
@@ -1992,6 +2018,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddFiles={props.onAddFiles}
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
+            onAddIssues={props.onAddIssues}
             onAddDevice={props.onAddDevice}
             onAddSubagents={props.onAddSubagents}
             onAddSideChat={props.onAddSideChat}
@@ -2001,6 +2028,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             filesAvailable={props.filesAvailable}
             pullRequestAvailable={props.pullRequestAvailable}
             pullRequestsAvailable={props.pullRequestsAvailable}
+            issuesAvailable={props.issuesAvailable}
             deviceAvailable={props.deviceAvailable}
             subagentsAvailable={props.subagentsAvailable === true}
             sideChatAvailable={props.sideChatAvailable === true}

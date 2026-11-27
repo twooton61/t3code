@@ -30,6 +30,7 @@ import {
   type PersistentThreadTerminalPanelProps,
 } from "../PersistentThreadTerminals";
 import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
+import { ThreadIssuesPanel } from "../issue/ThreadIssuesPanel";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
@@ -257,6 +258,17 @@ export function RightPanelSurfaceContent(props: {
           />
         </Suspense>
       );
+    case "issues":
+      if (!props.pullRequest.capabilityKnown) return <PullRequestDetailGhost />;
+      if (!props.issuesSupported) {
+        return (
+          <PullRequestsUnavailableState
+            title={gt`Issues unavailable`}
+            error={gt`Update this environment's T3 Code server to browse issues.`}
+          />
+        );
+      }
+      return <ThreadIssuesPanel threadRef={threadRef} />;
     case "pull-requests":
       return (
         <Suspense fallback={null}>
