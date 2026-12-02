@@ -286,6 +286,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
         const local = yield* sessions.issue({ subject: "environment-a" });
         const ticket = yield* sessions.issueWebSocketToken(local.sessionId);
         yield* sessions.revoke(dev.sessionId);
+        // Startup recreates a missing dev session, so the purge must keep its revoked row.
+        yield* sessions.purgeStale();
         return { dev, local, ticket };
       }).pipe(Effect.provide(layerA), Effect.scoped);
 
@@ -578,5 +580,51 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
         expect(revokedClientWebSocket.revokedAt.epochMilliseconds).toBeGreaterThanOrEqual(0);
       }
     }).pipe(Effect.provide(layerSessionStore())),
+  );
+
+  it.effect("purges revoked and long-expired sessions in batches", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const sql = yield* SqlClient.SqlClient;
+      const shortLived = { ttl: Duration.hours(1) } as const;
+      const revoked = yield* sessions.issue();
+      yield* sessions.revoke(revoked.sessionId);
+      const expiredLongAgo = yield* sessions.issue(shortLived);
+      const connected = yield* sessions.issue(shortLived);
+      yield* sessions.markConnected(connected.sessionId);
+      // More revoked rows than one batch holds.
+      yield* sql`
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2500)
+        INSERT INTO auth_sessions (
+          session_id, subject, scopes, method, client_device_type, issued_at, expires_at, revoked_at
+        )
+        SELECT 'filler-' || i, 'cli', '[]', 'bearer-access-token', 'bot',
+          '1970-01-01T00:00:00.000Z', '1970-01-31T00:00:00.000Z', '1970-01-01T00:00:00.000Z'
+        FROM n
+      `;
+
+      yield* TestClock.setTime(Duration.toMillis(Duration.days(8)));
+      const expiredRecently = yield* sessions.issue(shortLived);
+      const live = yield* sessions.issue();
+      yield* TestClock.adjust(Duration.hours(2));
+
+      expect(yield* sessions.purgeStale()).toBe(2502);
+      const remaining = yield* sql<{ readonly sessionId: string }>`
+        SELECT session_id AS "sessionId" FROM auth_sessions ORDER BY session_id
+      `;
+      expect(remaining.map((row) => row.sessionId)).toEqual(
+        [connected.sessionId, expiredRecently.sessionId, live.sessionId].toSorted(),
+      );
+      expect(remaining.map((row) => row.sessionId)).not.toContain(expiredLongAgo.sessionId);
+      expect((yield* sessions.verify(live.token)).sessionId).toBe(live.sessionId);
+      expect((yield* Effect.flip(sessions.verify(revoked.token)))._tag).toBe(
+        "UnknownSessionTokenError",
+      );
+      expect(yield* sessions.purgeStale()).toBe(0);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(layerSessionStore(), SqlitePersistence.layerMemory, TestClock.layer()),
+      ),
+    ),
   );
 });

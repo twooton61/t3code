@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
@@ -25,6 +26,7 @@ import * as Option from "effect/Option";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as AuthSessions from "../persistence/AuthSessions.ts";
+import { forkParked } from "../serverActivation.ts";
 import type {
   ServerAuthInternalError,
   ServerAuthInvalidCredentialError,
@@ -379,6 +381,17 @@ export class ProofKeySessionsError extends Schema.TaggedError<ProofKeySessionsEr
   }
 }
 
+export class StaleSessionsPurgeError extends Schema.TaggedError<StaleSessionsPurgeError>()(
+  "StaleSessionsPurgeError",
+  {
+    ...sessionCredentialInternalErrorContext,
+  },
+) {
+  override get message(): string {
+    return "Failed to delete revoked and expired sessions.";
+  }
+}
+
 export const SessionCredentialInternalError = Schema.Union([
   SessionClaimsEncodingError,
   SessionCredentialIssueError,
@@ -389,6 +402,7 @@ export const SessionCredentialInternalError = Schema.Union([
   SessionRevocationError,
   OtherSessionsRevocationError,
   ProofKeySessionsError,
+  StaleSessionsPurgeError,
 ]);
 export type SessionCredentialInternalError = typeof SessionCredentialInternalError.Type;
 
@@ -485,12 +499,22 @@ export class SessionStore extends Context.Service<
     ) => Effect.Effect<number, SessionCredentialInternalError>;
     readonly markConnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
     readonly markDisconnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
+    /**
+     * Deletes revoked sessions and ones expired longer than a grace period, in batches,
+     * skipping connected sessions. Returns how many it deleted.
+     */
+    readonly purgeStale: () => Effect.Effect<number, StaleSessionsPurgeError>;
   }
 >()("t3/auth/SessionStore") {}
 
 const SIGNING_SECRET_NAME = "server-signing-key";
 const DEFAULT_SESSION_TTL = Duration.days(30);
 const DEFAULT_WEBSOCKET_TOKEN_TTL = Duration.minutes(5);
+// A socket renewed onto a newer session for its DPoP key still rereads the expired
+// sessions earlier in its chain, and closes when one is gone.
+const EXPIRED_SESSION_RETENTION = Duration.days(7);
+const STALE_SESSION_PURGE_BATCH = 1000;
+const STALE_SESSION_PURGE_INTERVAL = Duration.hours(1);
 
 const SessionClaims = Schema.Struct({
   v: Schema.Literals([1, 2]),
@@ -1335,6 +1359,34 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const purgeStale: SessionStore["Service"]["purgeStale"] = Effect.fn("SessionStore.purgeStale")(
+    function* () {
+      const expiredBefore = DateTime.subtract(yield* DateTime.now, {
+        milliseconds: Duration.toMillis(EXPIRED_SESSION_RETENTION),
+      });
+      let deleted = 0;
+      while (true) {
+        const keepSessionIds = [
+          ...(yield* Ref.get(connectedSessionsRef)).keys(),
+          // Startup recreates a missing dev session, which would undo its revocation.
+          ...(devAuth ? [devAuth.sessionId] : []),
+        ];
+        const batch = yield* authSessions.deleteStale({
+          expiredBefore,
+          keepSessionIds,
+          limit: STALE_SESSION_PURGE_BATCH,
+        });
+        deleted += batch;
+        if (batch < STALE_SESSION_PURGE_BATCH) break;
+        // Lets queued queries run between batches of a large backlog.
+        yield* Effect.yieldNow;
+      }
+      yield* Effect.annotateCurrentSpan({ "auth_sessions.deleted": deleted });
+      return deleted;
+    },
+    Effect.mapError((cause) => new StaleSessionsPurgeError({ cause })),
+  );
+
   return SessionStore.of({
     cookieName,
     legacyCookieName,
@@ -1355,7 +1407,23 @@ const make = Effect.gen(function* () {
     revokeByProofKey,
     markConnected,
     markDisconnected,
+    purgeStale,
   });
 });
 
 export const layer = Layer.effect(SessionStore, make).pipe(Layer.provideMerge(AuthSessions.layer));
+
+/** Server-only: CLI commands build `layer` against the same database. */
+export const layerPurgeStale = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const sessions = yield* SessionStore;
+    yield* forkParked(
+      sessions.purgeStale().pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Failed to delete revoked and expired sessions", { cause }),
+        ),
+        Effect.repeat(Schedule.spaced(STALE_SESSION_PURGE_INTERVAL)),
+      ),
+    );
+  }),
+);

@@ -108,6 +108,13 @@ export const SetAuthSessionLastConnectedAtInput = Schema.Struct({
 });
 export type SetAuthSessionLastConnectedAtInput = typeof SetAuthSessionLastConnectedAtInput.Type;
 
+export const DeleteStaleAuthSessionsInput = Schema.Struct({
+  expiredBefore: Schema.DateTimeUtcFromString,
+  keepSessionIds: Schema.Array(AuthSessionId),
+  limit: Schema.Int,
+});
+export type DeleteStaleAuthSessionsInput = typeof DeleteStaleAuthSessionsInput.Type;
+
 export class AuthSessionRepository extends Context.Service<
   AuthSessionRepository,
   {
@@ -145,6 +152,10 @@ export class AuthSessionRepository extends Context.Service<
     readonly revokeByProofKey: (
       input: RevokeAuthSessionsByProofKeyInput,
     ) => Effect.Effect<ReadonlyArray<AuthSessionId>, AuthSessionRepositoryError>;
+    /** Deletes up to `limit` revoked sessions or ones expired by `expiredBefore`; returns how many. */
+    readonly deleteStale: (
+      input: DeleteStaleAuthSessionsInput,
+    ) => Effect.Effect<number, AuthSessionRepositoryError>;
   }
 >()("t3/persistence/AuthSessions/AuthSessionRepository") {}
 
@@ -415,6 +426,23 @@ export const make = Effect.gen(function* () {
       `,
   });
 
+  const deleteStaleRows = SqlSchema.findAll({
+    Request: DeleteStaleAuthSessionsInput,
+    Result: Schema.Struct({ sessionId: AuthSessionId }),
+    execute: ({ expiredBefore, keepSessionIds, limit }) =>
+      sql`
+        DELETE FROM auth_sessions
+        WHERE session_id IN (
+          SELECT session_id
+          FROM auth_sessions
+          WHERE (revoked_at IS NOT NULL OR expires_at <= ${expiredBefore})
+            AND NOT ${sql.in("session_id", keepSessionIds)}
+          LIMIT ${limit}
+        )
+        RETURNING session_id AS "sessionId"
+      `,
+  });
+
   const create: AuthSessionRepository["Service"]["create"] = (input) =>
     createSessionRow(input).pipe(
       Effect.mapError(
@@ -586,6 +614,17 @@ export const make = Effect.gen(function* () {
       Effect.map((rows) => rows.map((row) => row.sessionId)),
     );
 
+  const deleteStale: AuthSessionRepository["Service"]["deleteStale"] = (input) =>
+    deleteStaleRows(input).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "AuthSessionRepository.deleteStale:query",
+          "AuthSessionRepository.deleteStale:decodeRows",
+        ),
+      ),
+      Effect.map((rows) => rows.length),
+    );
+
   return {
     create,
     createReplacingActive,
@@ -598,6 +637,7 @@ export const make = Effect.gen(function* () {
     setLastConnectedAt,
     getProofKeyThumbprint,
     revokeByProofKey,
+    deleteStale,
   } satisfies AuthSessionRepository["Service"];
 });
 
