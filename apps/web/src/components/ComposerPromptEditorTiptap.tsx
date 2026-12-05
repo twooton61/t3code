@@ -159,6 +159,7 @@ import {
   type AssistantCitationOccurrence,
 } from "./chat/assistantCitationCommentDismissal";
 import { composerCodeBlockHighlight } from "./composerCodeBlockHighlight";
+import { attachComposerCaretTrail } from "./composerCaretTrail";
 import {
   importPastedComposerText,
   type PastedComposerClipboard,
@@ -1937,6 +1938,14 @@ function ComposerPromptEditorTiptapInner(
   }, [editor]);
 
   const resumeEditingFocusRef = useRef(false);
+  const caretTrailRef = useRef<HTMLCanvasElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronizes the caret decoration with the editor's transactions and focus
+  useEffect(() => {
+    const trail = caretTrailRef.current;
+    if (editor && trail) return attachComposerCaretTrail(editor, trail);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the same editor instance can switch drafts
+  }, [draftKey, editor]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- preserves native selection focus across temporarily making the editor read-only for dictation
   useEffect(() => {
     if (!editor) return;
@@ -2408,6 +2417,7 @@ function ComposerPromptEditorTiptapInner(
               containerClassName,
             )}
           >
+            <canvas ref={caretTrailRef} className="composer-caret-trail" aria-hidden="true" />
             <EditorContent
               editor={editor}
               className="col-start-1 row-start-1"

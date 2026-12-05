@@ -2749,6 +2749,29 @@ code {
   position: relative;
 }
 
+.composer-caret-trail {
+  display: none;
+}
+
+html[data-theme-id="neon-dream"] .composer-tiptap {
+  caret-color: #f32882;
+  caret-shape: block;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-theme-id="neon-dream"] .composer-tiptap {
+    caret-animation: manual;
+  }
+
+  html[data-theme-id="neon-dream"] .composer-caret-trail {
+    display: block;
+    position: absolute;
+    z-index: 1;
+    pointer-events: none;
+    visibility: hidden;
+  }
+}
+
 /* Tiptap's injected base CSS disables ligatures; match sent messages.
    Chromium reshapes edited text from a reused prefix that assumes two
    characters of context, so long contextual runs (Fira Code's dots) vanish.
