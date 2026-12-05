@@ -1,10 +1,17 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  SettingsIcon,
+  BoxIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
+import { useRefreshSkills } from "../../hooks/useRefreshSkills";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -43,6 +50,7 @@ import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
@@ -237,6 +245,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
+  const skills = useRefreshSkills();
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -302,6 +311,17 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleIssuesClick}
             />
           ) : null}
+          <SidebarUtilityItem
+            icon={
+              <BoxIcon
+                aria-hidden
+                ref={skills.refreshing ? observeVisibleAnimation : undefined}
+                className={cn(skills.refreshing && "motion-safe:visible-animate-spin")}
+              />
+            }
+            label={gt`Refresh skills`}
+            onClick={skills.refresh}
+          />
           {!hiddenEntries.includes("usage") ? (
             <SidebarUtilityItem
               icon={<ChartNoAxesColumnIcon />}

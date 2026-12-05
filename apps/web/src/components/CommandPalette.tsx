@@ -80,6 +80,7 @@ import {
   PaletteIcon,
   RotateCcwIcon,
   SettingsIcon,
+  BoxIcon,
   MonitorIcon,
   PinIcon,
   PinOffIcon,
@@ -143,6 +144,7 @@ import { pickTriageEnvironment } from "../lib/triageTarget";
 import { useNewProject } from "../hooks/useNewProject";
 import { useSetEnvironmentPinned } from "../hooks/useEnvironmentPin";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
+import { useRefreshSkills } from "../hooks/useRefreshSkills";
 import { reportProjectFailure, useProjectPin } from "../hooks/useProjectGroupUpdate";
 import {
   useEnvironmentProviders,
@@ -560,6 +562,7 @@ function OpenCommandPaletteDialog(props: {
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
+  const refreshSkills = useRefreshSkills();
   const desktopLocalBootstraps = useDesktopLocalBootstraps();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const settingsSearchItems = useCommandPaletteSettingsItems(deferredQuery.trim().length > 0);
@@ -1868,6 +1871,17 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  actionItems.push({
+    kind: "action",
+    value: "action:refresh-skills",
+    searchTerms: ["refresh skills", "reload skills", "rescan skills", "skills"],
+    title: gt`Refresh skills`,
+    icon: <BoxIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      refreshSkills.refresh();
+    },
+  });
 
   actionItems.push(...currentThreadActionItems);
 

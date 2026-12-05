@@ -34,6 +34,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
+import { isSkillWatchEvent, skillWatchDirectories } from "./skillWatchDirectories.ts";
 import * as ServerConfig from "../config.ts";
 import { refreshPathFromLoginShell, refreshWindowsPath } from "../os-jank.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
@@ -105,6 +106,15 @@ export class ProviderRegistry extends Context.Service<
       /** Directory the driver scans; the snapshot stays keyed by `cwd`. Defaults to `cwd`. */
       readonly scanCwd?: string;
       readonly fresh?: boolean;
+    }) => Effect.Effect<ReadonlyArray<ServerProvider>>;
+
+    /**
+     * Rescan every workspace snapshot the server holds, for one instance or all, so skills
+     * edited or added since show up. Clients are told to fetch again even when nothing changed.
+     */
+    readonly rescanWorkspaceSkills: (input: {
+      readonly instanceId?: ProviderInstanceId | undefined;
+      readonly scanCwd: (cwd: string) => Effect.Effect<string>;
     }) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /**
@@ -216,6 +226,20 @@ function dropProviderWorkspaceSnapshot(provider: ServerProvider, cwd: string): S
         workspaceSnapshots: provider.workspaceSnapshots.filter((snapshot) => snapshot.cwd !== cwd),
       }
     : provider;
+}
+
+function replaceProviderWorkspaceSkills(
+  provider: ServerProvider,
+  cwd: string,
+  skills: ServerProvider["skills"],
+): ServerProvider {
+  if (!provider.workspaceSnapshots) return provider;
+  return {
+    ...provider,
+    workspaceSnapshots: provider.workspaceSnapshots.map((snapshot) =>
+      snapshot.cwd === cwd ? { ...snapshot, skills } : snapshot,
+    ),
+  };
 }
 
 export function upsertProviderWorkspaceSnapshot(
@@ -1318,6 +1342,10 @@ export const layer = Layer.effect(
       readonly fresh?: boolean;
       // Set by an instance's own report that its workspace skills changed.
       readonly rescan?: ProviderInstance;
+      // A user's explicit refresh: clients may hold an older snapshot than the server's.
+      readonly stampUnchanged?: boolean;
+      // A skill file changed: read only skills when the instance can, keeping commands and models.
+      readonly skillsOnly?: boolean;
     }) {
       const workspaceSnapshotOf = (candidate: ServerProvider | undefined) =>
         candidate?.workspaceSnapshots?.find((s) => s.cwd === input.cwd);
@@ -1381,13 +1409,30 @@ export const layer = Layer.effect(
             ),
           )
         : Effect.succeed(scannedFrom);
+      const skillsForCwd = input.skillsOnly ? instance.skillsForCwd : undefined;
       const runScan = refreshMachineSnapshot.pipe(
-        Effect.zipWith(snapshotForCwd(input.scanCwd ?? input.cwd), (scanBase, scopedSnapshot) => ({
-          scanBase,
-          scopedSnapshot,
-        })),
+        Effect.flatMap((scanBase) =>
+          skillsForCwd && scanBase
+            ? Effect.map(skillsForCwd(input.scanCwd ?? input.cwd), (skills) => ({
+                scanBase,
+                // Keeps checkedAt, so the full scan that also reads commands stays on schedule.
+                apply: (candidate: ServerProvider) =>
+                  replaceProviderWorkspaceSkills(candidate, input.cwd, skills),
+              }))
+            : Effect.map(snapshotForCwd(input.scanCwd ?? input.cwd), (scopedSnapshot) => ({
+                scanBase,
+                apply: (candidate: ServerProvider) =>
+                  upsertProviderWorkspaceSnapshot(candidate, input.cwd, {
+                    ...scopedSnapshot,
+                    checkedAt: scannedAt,
+                    // Without driver command discovery, retain previous commands after failed health checks and retry.
+                    slashCommandsPending:
+                      scopedSnapshot.slashCommandsPending ?? scopedSnapshot.status === "error",
+                  }),
+              })),
+        ),
         // Scans fail on error; returned inventory remains valid even when provider health reports an error.
-        Effect.flatMap(({ scanBase, scopedSnapshot }) =>
+        Effect.flatMap(({ scanBase, apply }) =>
           instanceRegistry.getInstance(input.instanceId).pipe(
             Effect.flatMap((currentInstance) => {
               if (currentInstance !== instance) return Ref.get(providersRef);
@@ -1403,22 +1448,17 @@ export const layer = Layer.effect(
                   ) {
                     return candidate;
                   }
-                  const scanned = upsertProviderWorkspaceSnapshot(candidate, input.cwd, {
-                    ...scopedSnapshot,
-                    checkedAt: scannedAt,
-                    // Without driver command discovery, retain previous commands after failed health checks and retry.
-                    slashCommandsPending:
-                      scopedSnapshot.slashCommandsPending ?? scopedSnapshot.status === "error",
-                  });
+                  const scanned = apply(candidate);
                   // Clients keep fetched snapshots, so a changed rescan must tell them to fetch again.
                   const rescanned = workspaceSnapshotOf(scanned);
                   const held = heldBeforeWait ?? scanBase;
                   return input.rescan &&
-                    !(
-                      Equal.equals(rescanned?.skills, held?.skills) &&
-                      Equal.equals(rescanned?.models, held?.models) &&
-                      Equal.equals(rescanned?.slashCommands, held?.slashCommands)
-                    )
+                    (input.stampUnchanged === true ||
+                      !(
+                        Equal.equals(rescanned?.skills, held?.skills) &&
+                        Equal.equals(rescanned?.models, held?.models) &&
+                        Equal.equals(rescanned?.slashCommands, held?.slashCommands)
+                      ))
                     ? { ...scanned, workspaceRescannedAt: scannedAt }
                     : scanned;
                 });
@@ -1469,6 +1509,162 @@ export const layer = Layer.effect(
         Effect.ignoreCause({ log: true }),
       ),
     ).pipe(Effect.forkScoped);
+
+    const rescanWorkspaceSkills = Effect.fn("ProviderRegistry.rescanWorkspaceSkills")(function* (
+      input: Parameters<ProviderRegistry["Service"]["rescanWorkspaceSkills"]>[0],
+    ) {
+      const targets = (yield* Ref.get(providersRef)).flatMap((provider) =>
+        input.instanceId !== undefined && provider.instanceId !== input.instanceId
+          ? []
+          : (provider.workspaceSnapshots ?? []).map((snapshot) => ({
+              instanceId: provider.instanceId,
+              cwd: snapshot.cwd,
+            })),
+      );
+      yield* Effect.forEach(
+        targets,
+        ({ instanceId, cwd }) =>
+          Effect.gen(function* () {
+            const instance = yield* instanceRegistry.getInstance(instanceId);
+            if (!instance) return;
+            yield* refreshWorkspaceSnapshot({
+              instanceId,
+              cwd,
+              scanCwd: yield* input.scanCwd(cwd),
+              rescan: instance,
+              stampUnchanged: true,
+            });
+          }).pipe(Effect.ignoreCause({ log: true })),
+        { concurrency: 4, discard: true },
+      );
+      return yield* Ref.get(providersRef);
+    });
+
+    // Skill folders change outside T3 (editors, agents, dotfiles), so watch them and rescan the
+    // instances that list skills from them. Each real folder is watched once.
+    const skillWatchers = new Map<string, { recursive: boolean; fiber: Fiber.Fiber<void> }>();
+    const skillWatchOwners = new Map<string, ReadonlySet<ProviderInstanceId>>();
+    let skillWatchKey = "";
+    const changedSkillOwners = new Set<ProviderInstanceId>();
+    const skillChanges = yield* Queue.sliding<void>(1);
+
+    const watchSkillDirectory = (directory: string, recursive: boolean) =>
+      fileSystem.watch(directory, { recursive }).pipe(
+        Stream.filter((event) => isSkillWatchEvent(event.path, recursive, path)),
+        Stream.runForEach(() =>
+          Effect.suspend(() => {
+            for (const instanceId of skillWatchOwners.get(directory) ?? []) {
+              changedSkillOwners.add(instanceId);
+            }
+            return Queue.offer(skillChanges, undefined);
+          }),
+        ),
+        Effect.ignoreCause({ log: true }),
+      );
+
+    const reconcileSkillWatchers = Effect.fn("ProviderRegistry.reconcileSkillWatchers")(function* (
+      providers: ReadonlyArray<ServerProvider>,
+    ) {
+      const wanted = skillWatchDirectories(providers, path);
+      const key = [...wanted]
+        .map(
+          ([directory, entry]) =>
+            `${directory}\0${entry.recursive}\0${[...entry.instanceIds].toSorted().join(",")}`,
+        )
+        .join("\n");
+      if (key === skillWatchKey) return;
+      skillWatchKey = key;
+      const resolved = new Map<
+        string,
+        { recursive: boolean; instanceIds: Set<ProviderInstanceId> }
+      >();
+      for (const [directory, entry] of wanted) {
+        const realPath = yield* fileSystem.realPath(directory).pipe(Effect.option);
+        if (Option.isNone(realPath)) continue;
+        const merged = resolved.get(realPath.value) ?? {
+          recursive: false,
+          instanceIds: new Set<ProviderInstanceId>(),
+        };
+        merged.recursive ||= entry.recursive;
+        for (const instanceId of entry.instanceIds) merged.instanceIds.add(instanceId);
+        resolved.set(realPath.value, merged);
+      }
+      skillWatchOwners.clear();
+      for (const [directory, entry] of resolved) skillWatchOwners.set(directory, entry.instanceIds);
+      for (const [directory, watcher] of skillWatchers) {
+        if (resolved.get(directory)?.recursive === watcher.recursive) continue;
+        skillWatchers.delete(directory);
+        yield* Fiber.interrupt(watcher.fiber);
+      }
+      for (const [directory, entry] of resolved) {
+        if (skillWatchers.has(directory)) continue;
+        const fiber = yield* watchSkillDirectory(directory, entry.recursive).pipe(
+          Effect.forkIn(serviceScope),
+        );
+        skillWatchers.set(directory, { recursive: entry.recursive, fiber });
+      }
+    });
+
+    // Skills only for scanned cwds, so commands and models keep their own schedule. The machine
+    // list (used before a cwd is scanned) comes from the instance's health check.
+    const rescanChangedSkills = Effect.fn("ProviderRegistry.rescanChangedSkills")(function* () {
+      const instanceIds = [...changedSkillOwners];
+      changedSkillOwners.clear();
+      const providers = yield* Ref.get(providersRef);
+      yield* Effect.forEach(
+        instanceIds,
+        (instanceId) =>
+          Effect.gen(function* () {
+            const instance = yield* instanceRegistry.getInstance(instanceId);
+            if (!instance) return;
+            const cwds =
+              providers
+                .find((provider) => provider.instanceId === instanceId)
+                ?.workspaceSnapshots?.map((snapshot) => snapshot.cwd) ?? [];
+            yield* Effect.all(
+              [
+                refreshInstance(instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
+                Effect.forEach(
+                  cwds,
+                  (cwd) =>
+                    fileSystem.exists(cwd).pipe(
+                      Effect.orElseSucceed(() => false),
+                      Effect.flatMap((exists) =>
+                        exists
+                          ? refreshWorkspaceSnapshot({
+                              instanceId,
+                              cwd,
+                              rescan: instance,
+                              skillsOnly: true,
+                            })
+                          : Effect.void,
+                      ),
+                    ),
+                  { concurrency: 4, discard: true },
+                ),
+              ],
+              { concurrency: "unbounded", discard: true },
+            );
+          }).pipe(Effect.ignoreCause({ log: true })),
+        { concurrency: "unbounded", discard: true },
+      );
+    });
+
+    yield* Stream.fromQueue(skillChanges).pipe(
+      // Saves and agent edits arrive in bursts.
+      Stream.debounce(Duration.seconds(1)),
+      Stream.runForEach(() => rescanChangedSkills().pipe(Effect.ignoreCause({ log: true }))),
+      Effect.forkScoped,
+    );
+    yield* Stream.concat(
+      Stream.fromEffect(Ref.get(providersRef)),
+      Stream.fromPubSub(changesPubSub).pipe(Stream.debounce(Duration.millis(250))),
+    ).pipe(
+      Stream.runForEach((providers) =>
+        reconcileSkillWatchers(providers).pipe(Effect.ignoreCause({ log: true })),
+      ),
+      Effect.forkScoped,
+    );
 
     const runtimeModeLimits = Effect.fn("ProviderRegistry.runtimeModeLimits")(function* (input: {
       readonly instanceId: ProviderInstanceId;
@@ -1636,6 +1832,7 @@ export const layer = Layer.effect(
       refreshWorkspaceSnapshot: (input) =>
         refreshWorkspaceSnapshot(input).pipe(Effect.catchCause(recoverRefreshFailure)),
       prepareUpdate,
+      rescanWorkspaceSkills,
       refreshAfterUpdate,
       runtimeModeLimits,
       invalidateModelCaches,
@@ -1673,6 +1870,9 @@ export const layerEmpty: Layer.Layer<ProviderRegistry> = Layer.succeed(
     prepareUpdate: Effect.fn("ProviderRegistry.prepareUpdate")(() => Effect.void),
     refreshAfterUpdate: Effect.fn("ProviderRegistry.refreshAfterUpdate")(() => Effect.succeed([])),
     refreshWorkspaceSnapshot: Effect.fn("ProviderRegistry.refreshWorkspaceSnapshot")(() =>
+      Effect.succeed([]),
+    ),
+    rescanWorkspaceSkills: Effect.fn("ProviderRegistry.rescanWorkspaceSkills")(() =>
       Effect.succeed([]),
     ),
     runtimeModeLimits: Effect.fn("ProviderRegistry.runtimeModeLimits")(() => Effect.succeed([])),

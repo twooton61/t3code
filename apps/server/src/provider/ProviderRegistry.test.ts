@@ -5,6 +5,7 @@ import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import { describe, it, assert, expect } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -158,7 +159,13 @@ const layerBackgroundPolicyAlwaysRun = Layer.mock(BackgroundPolicy.BackgroundPol
   shouldRunOpportunisticWork: Effect.succeed(true),
 });
 
-const makeWorkspaceRescanHarness = Effect.gen(function* () {
+interface WorkspaceRescanHarnessOptions {
+  readonly skillsForCwd?: boolean;
+}
+
+const makeWorkspaceRescanHarnessWith = Effect.fnUntraced(function* (
+  options: WorkspaceRescanHarnessOptions = {},
+) {
   const instanceId = ProviderInstanceId.make("claude");
   const driver = ProviderDriverKind.make("claudeCode");
   const provider = {
@@ -177,6 +184,14 @@ const makeWorkspaceRescanHarness = Effect.gen(function* () {
   const scans = yield* Queue.unbounded<{
     readonly cwd: string;
     readonly result: Deferred.Deferred<ProviderWorkspaceSnapshot>;
+  }>();
+  const skillScans = yield* Queue.unbounded<{
+    readonly cwd: string;
+    readonly result: Deferred.Deferred<ServerProvider["skills"]>;
+  }>();
+  const watchesOpened = yield* Queue.unbounded<{
+    readonly path: string;
+    readonly recursive: boolean;
   }>();
   const makeInstance = Effect.gen(function* () {
     const rescans = yield* Queue.unbounded<string>();
@@ -210,6 +225,16 @@ const makeWorkspaceRescanHarness = Effect.gen(function* () {
           yield* Queue.offer(scans, { cwd, result });
           return yield* Deferred.await(result);
         }),
+      ...(options.skillsForCwd
+        ? {
+            skillsForCwd: (cwd: string) =>
+              Effect.gen(function* () {
+                const result = yield* Deferred.make<ServerProvider["skills"]>();
+                yield* Queue.offer(skillScans, { cwd, result });
+                return yield* Deferred.await(result);
+              }),
+          }
+        : {}),
       orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
       textGeneration: {} as ProviderInstance["textGeneration"],
     };
@@ -232,6 +257,26 @@ const makeWorkspaceRescanHarness = Effect.gen(function* () {
           streamChanges: Stream.fromPubSub(changes),
           subscribeChanges: PubSub.subscribe(changes),
         }),
+      ),
+      // Reports each armed watch, so a test changes files only once they are watched.
+      Layer.provideMerge(
+        Layer.effect(
+          FileSystem.FileSystem,
+          Effect.map(FileSystem.FileSystem, (fs) =>
+            FileSystem.FileSystem.of({
+              ...fs,
+              watch: (file, watchOptions) =>
+                fs.watch(file, {
+                  ...watchOptions,
+                  onReady: () =>
+                    Queue.offerUnsafe(watchesOpened, {
+                      path: file,
+                      recursive: watchOptions?.recursive === true,
+                    }),
+                }),
+            }),
+          ),
+        ),
       ),
       Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-workspace-rescan-" })),
       Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -283,13 +328,17 @@ const makeWorkspaceRescanHarness = Effect.gen(function* () {
     registry,
     scans,
     nextScan,
+    snapshot,
     refresh,
     seed,
     drainRescans,
     skillsOf,
     rescannedAtOf,
+    skillScans,
+    watchesOpened,
   };
 });
+const makeWorkspaceRescanHarness = makeWorkspaceRescanHarnessWith();
 
 function selectDescriptor(
   id: string,
@@ -2451,6 +2500,62 @@ it.layer(
       }),
     );
 
+    it.effect("an explicit skills rescan rescans every held cwd in its scan directory", () =>
+      Effect.gen(function* () {
+        const h = yield* makeWorkspaceRescanHarness;
+        yield* h.seed("/workspace");
+        yield* h.seed("/deleted-worktree");
+        const rescan = yield* h.registry
+          .rescanWorkspaceSkills({
+            scanCwd: (cwd) => Effect.succeed(cwd === "/deleted-worktree" ? "/project-root" : cwd),
+          })
+          .pipe(Effect.forkChild);
+        const scanned: Array<string> = [];
+        for (let index = 0; index < 2; index++) {
+          const scan = yield* Queue.take(h.scans);
+          scanned.push(scan.cwd);
+          yield* Deferred.succeed(
+            scan.result,
+            h.snapshot(scan.cwd === "/workspace" ? "edited" : "initial"),
+          );
+        }
+        yield* Fiber.join(rescan);
+        assert.deepEqual(scanned.toSorted(), ["/project-root", "/workspace"]);
+        assert.deepEqual(yield* h.skillsOf("/workspace"), ["edited"]);
+        assert.deepEqual(yield* h.skillsOf("/deleted-worktree"), ["initial"]);
+        assert.equal(yield* h.skillsOf("/project-root"), undefined);
+      }),
+    );
+
+    it.effect("stamps an explicit skills rescan that changes nothing", () =>
+      Effect.gen(function* () {
+        const h = yield* makeWorkspaceRescanHarness;
+        yield* h.seed("/workspace");
+        const rescan = yield* h.registry
+          .rescanWorkspaceSkills({ scanCwd: Effect.succeed })
+          .pipe(Effect.forkChild);
+        const complete = yield* h.nextScan("/workspace");
+        yield* complete("initial");
+        yield* Fiber.join(rescan);
+        assert.deepEqual(yield* h.skillsOf("/workspace"), ["initial"]);
+        // A client may hold an older snapshot than the server's, so it is told to fetch again.
+        assert.isString(yield* h.rescannedAtOf);
+      }),
+    );
+
+    it.effect("an explicit skills rescan skips other instances", () =>
+      Effect.gen(function* () {
+        const h = yield* makeWorkspaceRescanHarness;
+        yield* h.seed("/workspace");
+        yield* h.registry.rescanWorkspaceSkills({
+          instanceId: ProviderInstanceId.make("other"),
+          scanCwd: Effect.succeed,
+        });
+        assert.equal(yield* Queue.size(h.scans), 0);
+        assert.equal(yield* h.rescannedAtOf, undefined);
+      }),
+    );
+
     it.effect("scans scanCwd and keys the workspace snapshot by cwd", () =>
       Effect.gen(function* () {
         const driver = ProviderDriverKind.make("codex");
@@ -3489,3 +3594,83 @@ it.layer(
     );
   });
 });
+
+// Live: real folder watches and symlinks.
+it.live("rescans only skills when a watched skill folder changes", () =>
+  Effect.gen(function* () {
+    if (!symlinksSupported) return;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const base = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+    const shared = path.join(base, "dotfiles", "skills");
+    const workspace = path.join(base, "workspace");
+    yield* fs.makeDirectory(path.join(shared, "alpha"), { recursive: true });
+    yield* fs.makeDirectory(path.join(base, "home", ".claude"), { recursive: true });
+    yield* fs.makeDirectory(path.join(base, "home", ".agents"), { recursive: true });
+    yield* fs.makeDirectory(workspace);
+    yield* fs.writeFileString(path.join(shared, "alpha", "SKILL.md"), "alpha");
+    // Like ~/.claude/skills and ~/.agents/skills, two reported roots link to one folder.
+    const claudeRoot = path.join(base, "home", ".claude", "skills");
+    const agentsRoot = path.join(base, "home", ".agents", "skills");
+    yield* fs.symlink(shared, claudeRoot);
+    yield* fs.symlink(shared, agentsRoot);
+    const skill = (root: string, name: string) => ({
+      name,
+      path: path.join(root, name, "SKILL.md"),
+      enabled: true,
+    });
+
+    const h = yield* makeWorkspaceRescanHarnessWith({ skillsForCwd: true });
+    const seeding = yield* h.refresh(workspace).pipe(Effect.forkChild);
+    const seedScan = yield* Queue.take(h.scans);
+    yield* Deferred.succeed(seedScan.result, {
+      ...h.snapshot("initial"),
+      slashCommands: [{ name: "review", description: "Review" }],
+      skills: [skill(claudeRoot, "alpha"), skill(agentsRoot, "alpha")],
+    });
+    yield* Fiber.join(seeding);
+    const snapshotOf = Effect.map(h.registry.getProviders, (providers) =>
+      providers[0]?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === workspace),
+    );
+    const before = yield* snapshotOf;
+    // The shared folder is watched once; the workspace has no skill roots of its own.
+    assert.deepEqual(yield* Queue.take(h.watchesOpened), { path: shared, recursive: true });
+
+    const published = yield* h.registry.streamChanges.pipe(
+      Stream.filter((providers) =>
+        Boolean(
+          providers[0]?.workspaceSnapshots
+            ?.find((snapshot) => snapshot.cwd === workspace)
+            ?.skills.some((entry) => entry.name === "beta"),
+        ),
+      ),
+      Stream.runHead,
+      Effect.forkChild,
+    );
+    yield* fs.makeDirectory(path.join(shared, "beta"));
+    yield* fs.writeFileString(path.join(shared, "beta", "SKILL.md"), "beta");
+    const skillScan = yield* Queue.take(h.skillScans);
+    assert.equal(skillScan.cwd, workspace);
+    yield* Deferred.succeed(skillScan.result, [
+      skill(claudeRoot, "alpha"),
+      skill(claudeRoot, "beta"),
+    ]);
+    yield* Fiber.join(published);
+    const after = yield* snapshotOf;
+    assert.deepEqual(
+      after?.skills.map((entry) => entry.name),
+      ["alpha", "beta"],
+    );
+    // Commands and the full scan's schedule are untouched, and clients are told to fetch.
+    assert.deepEqual(after?.slashCommands, before?.slashCommands);
+    assert.equal(after?.checkedAt, before?.checkedAt);
+    assert.isString(yield* h.rescannedAtOf);
+    assert.equal(yield* Queue.size(h.scans), 0);
+    assert.equal(yield* Queue.size(h.watchesOpened), 0);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(layerTestNodeServices, ServerSettingsModule.layerTest(), layerTestHttpClient),
+    ),
+  ),
+);

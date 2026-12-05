@@ -380,29 +380,30 @@ export const CodexDriver: ProviderDriver<
     const probeSkills = yield* makeCodexSkillsProbe(codexHelper).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
+    const skillsForCwd = (cwd: string) =>
+      probeSkills({
+        binaryPath: effectiveConfig.binaryPath,
+        homePath: effectiveConfig.homePath,
+        launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
+        cwd,
+        environment: processEnv,
+      }).pipe(
+        Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv)),
+        Effect.mapError(
+          (cause) =>
+            new ProviderDriverError({
+              driver: DRIVER_KIND,
+              instanceId,
+              detail: `Failed to probe Codex skills for '${cwd}'`,
+              cause,
+            }),
+        ),
+      );
     const snapshotForCwd = (cwd: string) =>
       !effectiveConfig.enabled
         ? snapshot.getSnapshot
-        : Effect.all([
-            snapshot.getSnapshot,
-            probeSkills({
-              binaryPath: effectiveConfig.binaryPath,
-              homePath: effectiveConfig.homePath,
-              launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
-              cwd,
-              environment: processEnv,
-            }).pipe(Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv))),
-          ]).pipe(
+        : Effect.all([snapshot.getSnapshot, skillsForCwd(cwd)]).pipe(
             Effect.map(([machineSnapshot, skills]) => ({ ...machineSnapshot, skills })),
-            Effect.mapError(
-              (cause) =>
-                new ProviderDriverError({
-                  driver: DRIVER_KIND,
-                  instanceId,
-                  detail: `Failed to probe Codex skills for '${cwd}'`,
-                  cause,
-                }),
-            ),
           );
 
     // Redemption spends account credit; serialize by the auth.json directory, keep one idempotency key
@@ -512,6 +513,7 @@ export const CodexDriver: ProviderDriver<
       enabled,
       snapshot,
       snapshotForCwd,
+      skillsForCwd,
       consumeResetCredit,
       auth,
       orchestrationAdapter,

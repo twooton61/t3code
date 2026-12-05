@@ -3371,6 +3371,14 @@ export const layerWsRpc = (
               );
               return { providers: [] };
             }
+            if (input.rescanSkills === true) {
+              // Snapshots reach clients through the stamp this sets, not this reply.
+              yield* providerRegistry.rescanWorkspaceSkills({
+                instanceId: input.instanceId,
+                scanCwd: projectService.workspaceScanDirectory,
+              });
+              return { providers: [] };
+            }
             if (input.refreshModels) {
               yield* providerRegistry.invalidateModelCaches({
                 instanceId: input.instanceId,

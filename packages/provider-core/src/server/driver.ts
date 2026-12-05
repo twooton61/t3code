@@ -53,6 +53,13 @@ export interface ProviderInstance {
     cwd: string,
   ) => Effect.Effect<ProviderWorkspaceSnapshot, ProviderDriverError>;
   /**
+   * Only the skills `snapshotForCwd` would list. Must stay cheap: the registry calls it for every
+   * scanned cwd when a skill file changes. Without it, those rescans use `snapshotForCwd`.
+   */
+  readonly skillsForCwd?: (
+    cwd: string,
+  ) => Effect.Effect<ServerProvider["skills"], ProviderDriverError>;
+  /**
    * Modes this instance offers that cannot run in `cwd`. Must stay cheap: clients ask whenever a
    * mode picker opens, so read configuration and never start the provider.
    */
