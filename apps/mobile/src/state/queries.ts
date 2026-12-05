@@ -49,6 +49,9 @@ import { useEnvironmentQuery } from "./query";
 import { msg, useMessages } from "gt-react-native";
 import { vcsEnvironment } from "./vcs";
 import { composerPullRequests } from "./pull-requests";
+import { issueEnvironment } from "./issues";
+import { matchComposerIssues } from "@t3tools/shared/composerIssueMatches";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   buildCheckpointDiffTargets,
   type CheckpointDiffTarget,
@@ -217,6 +220,71 @@ export function useComposerPullRequestSearch(input: {
     entries,
     isPending: input.query !== null && (query !== input.query || list.isPending || exact.isPending),
     error: list.error ?? list.data?.errors[0]?.message ?? exact.error,
+  };
+}
+
+/** Issues for the composer's `#` menu. Needs only the project: Linear has no repository. */
+export function useComposerIssueSearch(input: {
+  environmentId: EnvironmentId | null;
+  projectId: ProjectId | null;
+  query: string | null;
+}) {
+  const query = useDebouncedValue(input.query, 180);
+  const ready =
+    query === input.query &&
+    query !== null &&
+    input.environmentId !== null &&
+    input.projectId !== null;
+  const numeric = query !== null && /^\d*$/.test(query);
+  const list = useEnvironmentQuery(
+    ready
+      ? issueEnvironment.list({
+          environmentId: input.environmentId!,
+          input: {
+            projectId: input.projectId!,
+            state: "all",
+            limit: 50,
+            ...(!numeric && query ? { query } : {}),
+          },
+        })
+      : null,
+  );
+  const number = numeric && query ? Number(query) : null;
+  // An older issue number falls outside the recent listing; git hosts key issues by number.
+  const scopes = (list.data?.scopes ?? []).filter(
+    (scope) =>
+      scope.projectId === input.projectId && sourceControlClients.find(scope.tracker) !== undefined,
+  );
+  const hasExact = list.data?.entries.some((entry) => entry.displayKey === `#${number}`);
+  const exact = useEnvironmentQuery(
+    ready &&
+      number !== null &&
+      Number.isSafeInteger(number) &&
+      number > 0 &&
+      scopes.length === 1 &&
+      !hasExact
+      ? issueEnvironment.detail({
+          environmentId: input.environmentId!,
+          input: { ...scopes[0]!, key: String(number) },
+        })
+      : null,
+  );
+  const entries =
+    ready && input.query !== null
+      ? matchComposerIssues({
+          entries: [
+            ...(exact.data && exact.data.displayKey === `#${number}` ? [exact.data] : []),
+            ...(list.data?.entries ?? []).filter((entry) => entry.projectId === input.projectId),
+          ],
+          query: input.query,
+          limit: 8,
+        })
+      : [];
+  return {
+    entries,
+    hasTracker: (list.data?.trackers.length ?? 0) > 0,
+    isPending: input.query !== null && (query !== input.query || list.isPending || exact.isPending),
+    error: list.error ?? list.data?.errors[0]?.message ?? null,
   };
 }
 

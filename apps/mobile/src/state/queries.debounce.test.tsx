@@ -37,6 +37,7 @@ vi.mock("./presentation", () => ({
 vi.mock("./pull-requests", () => ({
   composerPullRequests: { list: mocks.pullRequestList },
 }));
+vi.mock("./issues", () => ({ issueEnvironment: {} }));
 vi.mock("./projects", () => ({
   projectEnvironment: { searchEntries: mocks.searchEntries },
 }));

@@ -5,6 +5,7 @@ import {
 import type {
   EnvironmentId,
   EnvironmentMachineKind,
+  IssueSummary,
   PullRequestContextMetadata,
   ScopedThreadRef,
   ServerProviderSkill,
@@ -26,11 +27,22 @@ import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/cn";
 import type { ModelOption } from "../../lib/modelOptions";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
+import { issueStatus } from "../issues/issuePresentation";
 export type ComposerCommandItem =
   | {
       readonly id: string;
       readonly type: "pull-request";
       readonly pullRequest: PullRequestContextMetadata;
+      readonly label: string;
+      readonly description: string;
+    }
+  | {
+      readonly id: string;
+      readonly type: "issue";
+      readonly issue: Pick<
+        IssueSummary,
+        "tracker" | "host" | "scope" | "key" | "displayKey" | "title" | "url" | "state"
+      >;
       readonly label: string;
       readonly description: string;
     }
@@ -125,6 +137,8 @@ function itemIcon(item: ComposerCommandItem): AppSymbolName | null {
   switch (item.type) {
     case "pull-request":
       return pullRequestStatus(item.pullRequest).icon;
+    case "issue":
+      return issueStatus(item.issue.state).icon;
     case "slash-command":
     case "provider-slash-command":
       return "terminal";
@@ -147,7 +161,7 @@ function groupLabel(
 ): string | null {
   switch (triggerKind) {
     case "pull-request":
-      return resolve(msg("Pull requests"));
+      return resolve(msg("Pull requests and issues"));
     case "slash-command":
       return resolve(msg("Commands"));
     case "skill":
@@ -171,7 +185,7 @@ function emptyText(
   }
   switch (triggerKind) {
     case "pull-request":
-      return resolve(msg("No matching pull requests."));
+      return resolve(msg("No matching pull requests or issues."));
     case "path":
       return resolve(msg("No matching mentions."));
     case "skill":
@@ -213,7 +227,9 @@ const CommandRow = memo(function CommandRow(props: {
           tintColorClassName={
             props.item.type === "pull-request"
               ? pullRequestStatus(props.item.pullRequest).tint
-              : "accent-icon-subtle"
+              : props.item.type === "issue"
+                ? issueStatus(props.item.issue.state).tint
+                : "accent-icon-subtle"
           }
           type="monochrome"
         />

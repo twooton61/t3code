@@ -20,6 +20,8 @@ import type {
   ThreadId,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
+import { matchComposerIssues } from "@t3tools/shared/composerIssueMatches";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   composerPullRequestsFromLinks,
   filterComposerPullRequestMatches,
@@ -44,6 +46,7 @@ import {
   usePullRequestList,
   type EnvironmentQueryTarget,
 } from "~/state/pullRequests";
+import { issueEnvironment } from "~/state/issues";
 import { useEnvironmentQuery } from "~/state/query";
 import { useComposerPathSearch, useDebouncedValue, useThreadSearch } from "~/state/queries";
 import {
@@ -61,10 +64,12 @@ import {
 
 const COMPOSER_PULL_REQUEST_LIST_LIMIT = 99;
 const COMPOSER_PULL_REQUEST_RESULT_LIMIT = 12;
+const COMPOSER_ISSUE_LIST_LIMIT = 50;
+const COMPOSER_ISSUE_RESULT_LIMIT = 8;
 const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>> =
   [];
 
-/** Builds the @, /, $ and # suggestion lists, running the searches each trigger needs. */
+/** Builds the @, /, $ and # (pull requests and issues) suggestion lists, running the searches each trigger needs. */
 export function useComposerMenuItems({
   composerTrigger,
   environmentId,
@@ -205,6 +210,77 @@ export function useComposerMenuItems({
           },
         }),
   );
+
+  // Issues need only the project: a standalone tracker like Linear has no repository.
+  const issueLookup = useEnvironmentQuery(
+    composerTriggerKind !== "pull-request" ||
+      pullRequestProjectId === null ||
+      (pullRequestTextQuery !== null && settledPullRequestTextQuery === null)
+      ? null
+      : issueEnvironment.list({
+          environmentId,
+          input: {
+            state: "all",
+            projectId: pullRequestProjectId,
+            limit: COMPOSER_ISSUE_LIST_LIMIT,
+            ...(settledPullRequestTextQuery === null ? {} : { query: settledPullRequestTextQuery }),
+          },
+        }),
+  );
+  // An older issue number falls outside the recent listing; git hosts key issues by number.
+  const exactIssueScope = (() => {
+    const scopes = (issueLookup.data?.scopes ?? []).filter(
+      (scope) =>
+        scope.projectId === pullRequestProjectId &&
+        sourceControlClients.find(scope.tracker) !== undefined,
+    );
+    return scopes.length === 1 ? scopes[0]! : null;
+  })();
+  const recentHasExactIssue =
+    settledPullRequestNumber !== null &&
+    issueLookup.data?.entries.some(
+      (entry) => entry.displayKey === `#${settledPullRequestNumber}`,
+    ) === true;
+  const exactIssueLookup = useEnvironmentQuery(
+    settledPullRequestNumber === null || exactIssueScope === null || recentHasExactIssue
+      ? null
+      : issueEnvironment.detail({
+          environmentId,
+          input: { ...exactIssueScope, key: String(settledPullRequestNumber) },
+        }),
+  );
+  const issueItems = ((): ComposerCommandItem[] => {
+    if (composerTrigger?.kind !== "pull-request" || pullRequestProjectId === null) return [];
+    const exactIssue =
+      exactIssueLookup.data !== null &&
+      exactIssueLookup.data.displayKey === `#${pullRequestTriggerNumber}`
+        ? [exactIssueLookup.data]
+        : [];
+    const projectIssues = (issueLookup.data?.entries ?? []).filter(
+      (entry) => entry.projectId === pullRequestProjectId,
+    );
+    const showScope = new Set(projectIssues.map((entry) => entry.scope.toLowerCase())).size > 1;
+    return matchComposerIssues({
+      entries: [...exactIssue, ...projectIssues],
+      query: composerTrigger.query,
+      limit: COMPOSER_ISSUE_RESULT_LIMIT,
+    }).map((issue) => ({
+      id: `issue:${issue.projectId}:${issue.tracker}:${issue.host}:${issue.scope}:${issue.key}`,
+      type: "issue",
+      issue: {
+        tracker: issue.tracker,
+        host: issue.host,
+        scope: issue.scope,
+        key: issue.key,
+        displayKey: issue.displayKey,
+        title: issue.title,
+        url: issue.url,
+        state: issue.state,
+      },
+      label: issue.displayKey,
+      description: showScope ? `${issue.scope} · ${issue.title}` : issue.title,
+    }));
+  })();
 
   const linkedPullRequests =
     pullRequestProjectId === null
@@ -358,11 +434,8 @@ export function useComposerMenuItems({
           (skill.scope ? gt`${{ scope: skill.scope }} skill` : gt`Run provider skill`),
       }));
     }
-    if (
-      composerTrigger.kind === "pull-request" &&
-      pullRequestProjectId !== null &&
-      pullRequestRepository !== null
-    ) {
+    if (composerTrigger.kind === "pull-request") {
+      if (pullRequestProjectId === null || pullRequestRepository === null) return issueItems;
       const exactPullRequest =
         exactPullRequestLookup.data?.number === pullRequestTriggerNumber
           ? [
@@ -408,7 +481,7 @@ export function useComposerMenuItems({
             query: composerTrigger.query,
             limit: COMPOSER_PULL_REQUEST_RESULT_LIMIT,
           });
-      return matches.map((pullRequest) => ({
+      const pullRequestItems = matches.map((pullRequest) => ({
         id: `pull-request:${pullRequest.projectId}:${threadPullRequestKeyOf(pullRequest)}`,
         type: "pull-request",
         pullRequest: {
@@ -425,7 +498,13 @@ export function useComposerMenuItems({
           pullRequest.repository.trim().toLowerCase() === pullRequestRepository.trim().toLowerCase()
             ? pullRequest.title
             : `${pullRequest.repository} · ${pullRequest.title}`,
-      }));
+      })) satisfies ComposerCommandItem[];
+      // Git hosts number issues and pull requests together, so a typed number is one or the other.
+      const exact = (item: ComposerCommandItem) =>
+        pullRequestTriggerNumber !== null && item.label === `#${pullRequestTriggerNumber}`;
+      return [...pullRequestItems, ...issueItems].toSorted(
+        (left, right) => Number(exact(right)) - Number(exact(left)),
+      );
     }
     return [];
   })();
@@ -435,28 +514,36 @@ export function useComposerMenuItems({
       workspaceSkillsScanning) ||
     (composerTriggerKind === "pull-request" &&
       pullRequestProjectId !== null &&
-      pullRequestRepository !== null &&
-      (pullRequestLookup.isPending ||
-        pullRequestTextQuery !== debouncedPullRequestTextQuery ||
+      (pullRequestTextQuery !== debouncedPullRequestTextQuery ||
         pullRequestTriggerNumber !== debouncedPullRequestNumber ||
-        exactPullRequestLookup.isPending));
+        issueLookup.isPending ||
+        exactIssueLookup.isPending ||
+        (pullRequestRepository !== null &&
+          (pullRequestLookup.isPending || exactPullRequestLookup.isPending))));
   const emptyState = (() => {
     if (composerTriggerKind === "skill") {
       return gt`No skills found. Try / to browse provider commands.`;
     }
     if (composerTriggerKind === "pull-request") {
-      if (pullRequestProjectId === null || pullRequestRepository === null) {
-        return gt`Pull requests are not available for this project.`;
+      const pullRequestsAvailable = pullRequestProjectId !== null && pullRequestRepository !== null;
+      if (!pullRequestsAvailable && (issueLookup.data?.trackers.length ?? 0) === 0) {
+        return gt`Pull requests and issues are not available for this project.`;
       }
-      if (
-        pullRequestLookup.error !== null ||
-        pullRequestLookup.data?.errors.some((error) => error.projectId === pullRequestProjectId)
-      ) {
-        return gt`Pull requests could not be read for this project.`;
+      const pullRequestsFailed =
+        pullRequestsAvailable &&
+        (pullRequestLookup.error !== null ||
+          pullRequestLookup.data?.errors.some((error) => error.projectId === pullRequestProjectId));
+      const issuesFailed =
+        issueLookup.error !== null ||
+        issueLookup.data?.errors.some((error) => error.projectId === pullRequestProjectId);
+      if (pullRequestsFailed && issuesFailed) {
+        return gt`Pull requests and issues could not be read for this project.`;
       }
+      if (pullRequestsFailed) return gt`Pull requests could not be read for this project.`;
+      if (issuesFailed) return gt`Issues could not be read for this project.`;
       return composerTrigger?.query
-        ? gt`No pull request matches ${{ query: composerTrigger.query }}.`
-        : gt`No pull requests found in this repository.`;
+        ? gt`No pull request or issue matches ${{ query: composerTrigger.query }}.`
+        : gt`No pull requests or issues found for this project.`;
     }
     return composerTriggerKind === "path"
       ? gt`No matching files or folders.`

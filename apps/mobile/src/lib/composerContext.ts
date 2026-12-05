@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
+import { composerIssueContextFields } from "@t3tools/shared/composerIssueMatches";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
@@ -17,6 +18,9 @@ import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   ComposerContextId,
   type ComposerContextRecord,
+  type IssueSummary,
+  type ReviewCommentContextRecord,
+  COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
   OrchestrationMessageContext,
   type ServerProviderSkill,
   type EnvironmentContextRecord,
@@ -129,6 +133,24 @@ export function environmentComposerContext(
     contextId: ComposerContextId.make(`environment_${environmentId}`),
     label: sanitizeComposerContextLabel(label, "environment"),
     environmentId,
+  };
+}
+
+export function issueComposerContext(
+  issue: Pick<IssueSummary, "tracker" | "host" | "scope" | "key" | "displayKey" | "title" | "url">,
+  id: string,
+): ReviewCommentContextRecord {
+  const fields = composerIssueContextFields(issue);
+  return {
+    version: 1,
+    kind: "review-comment",
+    contextId: ComposerContextId.make(id),
+    label: sanitizeComposerContextLabel(fields.filePath, "review-comment"),
+    ...fields,
+    startIndex: 0,
+    endIndex: 0,
+    text: fields.text.slice(0, COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS),
+    diff: "",
   };
 }
 

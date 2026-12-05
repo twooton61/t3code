@@ -6,6 +6,7 @@ vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 vi.mock("../../state/queries", () => ({
   useComposerPathSearch: () => ({ entries: [], isPending: false }),
   useComposerPullRequestSearch: () => ({ entries: [], isPending: false, error: null }),
+  useComposerIssueSearch: () => ({ entries: [], hasTracker: false, isPending: false, error: null }),
   useThreadSearch: () => undefined,
 }));
 vi.mock("../../state/use-composer-drafts", () => ({

@@ -33,6 +33,7 @@ vi.mock("./presentation", () => ({
   }),
 }));
 vi.mock("./pull-requests", () => ({ composerPullRequests: {} }));
+vi.mock("./issues", () => ({ issueEnvironment: {} }));
 vi.mock("./projects", () => ({
   projectEnvironment: {
     searchEntries: (target: unknown) => {

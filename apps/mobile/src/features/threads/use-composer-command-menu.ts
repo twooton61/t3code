@@ -27,7 +27,7 @@ import {
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
-import { environmentComposerContext } from "../../lib/composerContext";
+import { environmentComposerContext, issueComposerContext } from "../../lib/composerContext";
 import { uuidv4 } from "../../lib/uuid";
 import {
   getComposerDraftSnapshot,
@@ -69,6 +69,7 @@ import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
 import {
   useComposerPathSearch,
+  useComposerIssueSearch,
   useComposerPullRequestSearch,
   useThreadSearch,
 } from "../../state/queries";
@@ -384,12 +385,17 @@ export function useComposerCommandMenu({
     threadPullRequests,
     query: trigger?.kind === "pull-request" ? trigger.query : null,
   });
+  const issueSearch = useComposerIssueSearch({
+    environmentId,
+    projectId: pullRequestProjectId,
+    query: trigger?.kind === "pull-request" ? trigger.query : null,
+  });
 
   const items = ((): ComposerCommandItem[] => {
     if (!trigger) return [];
 
     if (trigger.kind === "pull-request") {
-      return pullRequestSearch.entries.map((entry) => ({
+      const pullRequestItems = pullRequestSearch.entries.map((entry) => ({
         id: `pr:${entry.projectId}:${threadPullRequestKeyOf(entry)}`,
         type: "pull-request",
         pullRequest: {
@@ -407,7 +413,29 @@ export function useComposerCommandMenu({
             ? ""
             : `${entry.repository} · `
         }${entry.title}`,
+      })) satisfies ComposerCommandItem[];
+      const issueItems = issueSearch.entries.map((issue) => ({
+        id: `issue:${issue.projectId}:${issue.tracker}:${issue.host}:${issue.scope}:${issue.key}`,
+        type: "issue" as const,
+        issue: {
+          tracker: issue.tracker,
+          host: issue.host,
+          scope: issue.scope,
+          key: issue.key,
+          displayKey: issue.displayKey,
+          title: issue.title,
+          url: issue.url,
+          state: issue.state,
+        },
+        label: issue.displayKey,
+        description: `${issue.state.name} · ${issue.title}`,
       }));
+      // Git hosts number issues and pull requests together, so a typed number is one or the other.
+      const exact = (item: ComposerCommandItem) =>
+        /^\d+$/.test(trigger.query) && item.label === `#${Number(trigger.query)}`;
+      return [...pullRequestItems, ...issueItems].sort(
+        (left, right) => Number(exact(right)) - Number(exact(left)),
+      );
     }
 
     if (trigger.kind === "slash-command") {
@@ -652,14 +680,17 @@ export function useComposerCommandMenu({
       setSelection({ start: result.cursor, end: result.cursor });
       return;
     }
-    if (item.type === "pull-request") {
+    if (item.type === "pull-request" || item.type === "issue") {
       if (
         !ownerKey ||
         trigger.kind !== "pull-request" ||
         !items.some((candidate) => candidate.id === item.id)
       )
         return;
-      const record = pullRequestComposerContext(item.pullRequest, uuidv4());
+      const record =
+        item.type === "issue"
+          ? issueComposerContext(item.issue, uuidv4())
+          : pullRequestComposerContext(item.pullRequest, uuidv4());
       if (
         (getComposerDraftSnapshot(ownerKey).context?.records.length ?? 0) >=
         COMPOSER_CONTEXT_MAX_RECORDS
@@ -721,12 +752,15 @@ export function useComposerCommandMenu({
     items,
     skills,
     isLoading:
-      trigger?.kind === "pull-request" ? pullRequestSearch.isPending : pathSearch.isPending,
-    error:
       trigger?.kind === "pull-request"
-        ? pullRequestProjectId === null || pullRequestRepository === null
-          ? gt`Pull requests are unavailable for this project.`
-          : pullRequestSearch.error
+        ? issueSearch.isPending || (pullRequestRepository !== null && pullRequestSearch.isPending)
+        : pathSearch.isPending,
+    error:
+      trigger?.kind === "pull-request" && items.length === 0
+        ? pullRequestProjectId === null ||
+          (pullRequestRepository === null && !issueSearch.hasTracker)
+          ? gt`Pull requests and issues are unavailable for this project.`
+          : (pullRequestSearch.error ?? issueSearch.error)
         : null,
     onSelect,
   };
