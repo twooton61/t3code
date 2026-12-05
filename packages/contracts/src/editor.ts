@@ -173,6 +173,28 @@ export const LaunchEditorInput = Schema.Struct({
 });
 export type LaunchEditorInput = typeof LaunchEditorInput.Type;
 
+/** A desktop application the host registers for a file's type, as a file manager's "Open With" lists it. */
+export const OpenWithApp = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: Schema.String,
+  isDefault: Schema.Boolean,
+  /** Image data URL of the app icon, PNG or SVG. */
+  icon: Schema.optionalKey(Schema.String),
+});
+export type OpenWithApp = typeof OpenWithApp.Type;
+
+export const ListOpenWithAppsInput = Schema.Struct({ path: TrimmedNonEmptyString });
+export type ListOpenWithAppsInput = typeof ListOpenWithAppsInput.Type;
+
+export const ListOpenWithAppsResult = Schema.Struct({ apps: Schema.Array(OpenWithApp) });
+export type ListOpenWithAppsResult = typeof ListOpenWithAppsResult.Type;
+
+export const OpenWithAppInput = Schema.Struct({
+  path: TrimmedNonEmptyString,
+  appId: TrimmedNonEmptyString,
+});
+export type OpenWithAppInput = typeof OpenWithAppInput.Type;
+
 const remoteSchemeOf = (editor: EditorDefinition): string | undefined =>
   editor.remoteScheme ?? (editor.jetbrainsProductCode === undefined ? undefined : "jetbrains");
 
@@ -351,6 +373,31 @@ export class ExternalLauncherEditorSpawnError extends Schema.TaggedError<Externa
   }
 }
 
+export class ExternalLauncherAppUnavailableError extends Schema.TaggedError<ExternalLauncherAppUnavailableError>()(
+  "ExternalLauncherAppUnavailableError",
+  {
+    appId: Schema.String,
+    target: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `${this.appId} is not registered to open ${this.target}`;
+  }
+}
+
+export class ExternalLauncherAppSpawnError extends Schema.TaggedError<ExternalLauncherAppSpawnError>()(
+  "ExternalLauncherAppSpawnError",
+  {
+    ...ExternalLauncherSpawnFields,
+    appId: Schema.String,
+    target: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Failed to open '${this.target}' with ${this.appId}`;
+  }
+}
+
 export const ExternalLauncherError = Schema.Union([
   ExternalLauncherUnknownEditorError,
   ExternalLauncherUnsupportedEditorError,
@@ -359,5 +406,7 @@ export const ExternalLauncherError = Schema.Union([
   ExternalLauncherRevealTargetMissingError,
   ExternalLauncherBrowserSpawnError,
   ExternalLauncherEditorSpawnError,
+  ExternalLauncherAppUnavailableError,
+  ExternalLauncherAppSpawnError,
 ]);
 export type ExternalLauncherError = typeof ExternalLauncherError.Type;

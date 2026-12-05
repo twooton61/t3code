@@ -28,6 +28,7 @@ import {
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProject, readProjects, readThreadShell, useProjects } from "../state/entities";
+import { isDefaultAppLinkActivation } from "../terminal-links";
 import { environmentServerConfigsAtom, serverEnvironment } from "../state/server";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { reviewEnvironment } from "../state/review";
@@ -76,7 +77,11 @@ function shouldOpenPullRequestExternally(
   event: Pick<MouseEvent<HTMLElement>, "metaKey" | "ctrlKey"> &
     Partial<Pick<MouseEvent<HTMLElement>, "button" | "shiftKey" | "altKey">>,
 ): boolean {
-  return event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button === 1;
+  if (event.button === 1) return true;
+  return (
+    (event.metaKey || event.ctrlKey || event.shiftKey === true || event.altKey === true) &&
+    !isDefaultAppLinkActivation(event)
+  );
 }
 
 export function useOpenChangeRequestLink(

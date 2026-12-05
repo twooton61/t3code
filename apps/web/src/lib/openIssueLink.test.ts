@@ -14,7 +14,7 @@ vi.mock("../rightPanelStore", () => ({
   useRightPanelStore: { getState: () => ({ openIssue: state.openIssue }) },
 }));
 vi.mock("../state/entities", () => ({
-  useProjects: () => [
+  readProjects: () => [
     {
       id: ProjectId.make("project"),
       environmentId,
@@ -27,8 +27,12 @@ vi.mock("../state/entities", () => ({
       },
     },
   ],
-  useServerConfigs: () =>
-    new Map([[environmentId, { environment: { capabilities: { issues: true } } }]]),
+}));
+vi.mock("../state/presentation", () => ({ environmentPresentations: { serverConfigsAtom: {} } }));
+vi.mock("../rpc/atomRegistry", () => ({
+  appAtomRegistry: {
+    get: () => new Map([[environmentId, { environment: { capabilities: { issues: true } } }]]),
+  },
 }));
 
 const { useOpenIssueLink } = await import("./openIssueLink");
@@ -40,7 +44,7 @@ function setup() {
   state.openIssue.mockReset();
 }
 
-function click(modifiers: { altKey?: boolean; shiftKey?: boolean } = {}) {
+function click(modifiers: { ctrlKey?: boolean; altKey?: boolean; shiftKey?: boolean } = {}) {
   return {
     metaKey: false,
     ctrlKey: false,
@@ -60,5 +64,16 @@ describe("useOpenIssueLink", () => {
       threadRef,
       expect.objectContaining({ tracker: "github", scope: "owner/repo", key: "1" }),
     );
+  });
+
+  it("keeps a Ctrl+Shift click in the app but leaves a Shift click to the browser", () => {
+    setup();
+    vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+    try {
+      expect(useOpenIssueLink(threadRef)(click({ ctrlKey: true, shiftKey: true }), url)).toBe(true);
+      expect(useOpenIssueLink(threadRef)(click({ shiftKey: true }), url)).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

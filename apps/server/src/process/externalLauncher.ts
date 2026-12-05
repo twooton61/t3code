@@ -3,6 +3,8 @@ import * as NodePath from "@effect/platform-node/NodePath";
 import {
   EDITORS,
   ExternalLauncherError,
+  ExternalLauncherAppSpawnError,
+  ExternalLauncherAppUnavailableError,
   ExternalLauncherBrowserSpawnError,
   ExternalLauncherCommandNotFoundError,
   ExternalLauncherEditorSpawnError,
@@ -13,6 +15,9 @@ import {
   type EditorId,
   type FileManagerRevealKind,
   type LaunchEditorInput,
+  type ListOpenWithAppsInput,
+  type ListOpenWithAppsResult,
+  type OpenWithAppInput,
 } from "@t3tools/contracts";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
@@ -36,6 +41,7 @@ import { makeStaleWhileRevalidate } from "../environment/staleWhileRevalidate.ts
 import * as WindowsShellOpen from "./windowsShellOpen.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
+import { readOpenWithAppIcon, resolveOpenWithApps, toOpenWithApp } from "./openWithApps.ts";
 import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
 export {
   ExternalLauncherError,
@@ -539,6 +545,11 @@ export class ExternalLauncher extends Context.Service<
     >;
     readonly launchBrowser: (target: string) => Effect.Effect<void, ExternalLauncherError>;
     readonly launchEditor: (input: LaunchEditorInput) => Effect.Effect<void, ExternalLauncherError>;
+    /** Apps the host registers for the path's type; empty where unsupported (Linux only). */
+    readonly listOpenWithApps: (
+      input: ListOpenWithAppsInput,
+    ) => Effect.Effect<ListOpenWithAppsResult>;
+    readonly launchWithApp: (input: OpenWithAppInput) => Effect.Effect<void, ExternalLauncherError>;
   }
 >()("t3/process/externalLauncher") {}
 
@@ -1091,6 +1102,33 @@ const launchEditorProcess = Effect.fn("externalLauncher.launchEditorProcess")(fu
   );
 });
 
+// The app must be one the host registers for the target, so clients cannot launch arbitrary entries.
+const launchWithApp = Effect.fn("externalLauncher.launchWithApp")(function* (
+  input: OpenWithAppInput,
+) {
+  const target = expandHomePath(input.path, yield* HostProcess.HomeDirectory);
+  const app = (yield* resolveOpenWithApps(target)).find(({ id }) => id === input.appId);
+  if (app === undefined) {
+    return yield* new ExternalLauncherAppUnavailableError({ appId: input.appId, target });
+  }
+  const args = ["launch", app.desktopPath, target];
+  yield* launchProcess(
+    {
+      command: "gio",
+      args,
+      options: {
+        detached: true,
+        env: yield* readGraphicalSessionEnv(),
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "ignore",
+      },
+    },
+    (cause) =>
+      new ExternalLauncherAppSpawnError({ appId: app.id, target, command: "gio", args, cause }),
+  );
+});
+
 /** @public */
 export const make = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -1142,6 +1180,16 @@ export const make = Effect.gen(function* () {
       }).pipe(Effect.map(WindowsShellOpen.makeWorkerOpener)),
       (opener) => Effect.sync(opener.close),
     )).open;
+  // Icons rarely change while the server runs, and each one costs several file probes.
+  const openWithIcons = new Map<string, string | undefined>();
+  const openWithIcon = (iconName: string | undefined) =>
+    iconName === undefined
+      ? Effect.undefined
+      : openWithIcons.has(iconName)
+        ? Effect.succeed(openWithIcons.get(iconName))
+        : readOpenWithAppIcon(iconName).pipe(
+            Effect.tap((icon) => Effect.sync(() => openWithIcons.set(iconName, icon))),
+          );
 
   // Forwarders retain the underlying launcher and discovery spans.
   return ExternalLauncher.of({
@@ -1168,6 +1216,26 @@ export const make = Effect.gen(function* () {
         return yield* provideCommandResolutionServices(
           launchEditor(input, cachedWindowsFolderHandlers, revealInDesktopApp, openFolder),
         );
+      },
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    ),
+    listOpenWithApps: Effect.fnUntraced(
+      function* (input) {
+        const target = expandHomePath(input.path, yield* HostProcess.HomeDirectory);
+        const apps = yield* provideCommandResolutionServices(resolveOpenWithApps(target));
+        return {
+          apps: yield* Effect.forEach(apps, (app) =>
+            provideCommandResolutionServices(openWithIcon(app.iconName)).pipe(
+              Effect.map((icon) => toOpenWithApp(app, icon)),
+            ),
+          ),
+        };
+      },
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    ),
+    launchWithApp: Effect.fnUntraced(
+      function* (input) {
+        return yield* provideCommandResolutionServices(launchWithApp(input));
       },
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     ),

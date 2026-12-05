@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
   allowed: true,
   listeners: new Set<() => void>(),
   openEditor: vi.fn(),
+  listOpenWith: vi.fn(),
   link: vi.fn(),
   unlink: vi.fn(),
   search: vi.fn(),
@@ -35,6 +36,7 @@ vi.mock(import("../state/use-atom-query-runner"), async (original) => ({
 }));
 vi.mock(import("../state/use-atom-command"), async (original) => {
   const { threadEnvironment } = await import("../state/threads");
+  const { shellEnvironment } = await import("../state/shell");
   return {
     ...(await original()),
     useAtomCommand: ((command: unknown) =>
@@ -42,7 +44,9 @@ vi.mock(import("../state/use-atom-command"), async (original) => {
         ? state.link
         : command === threadEnvironment.unlinkPullRequest
           ? state.unlink
-          : state.openEditor) as never,
+          : command === shellEnvironment.listOpenWithApps
+            ? state.listOpenWith
+            : state.openEditor) as never,
   };
 });
 vi.mock(import("../state/session"), async (original) => {
@@ -162,6 +166,7 @@ function setup() {
   state.listeners.clear();
   state.pullRequests = [];
   state.openEditor.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  state.listOpenWith.mockReset().mockResolvedValue(AsyncResult.success({ apps: [] }));
   state.link.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.unlink.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.search.mockReset().mockResolvedValue(AsyncResult.success({ entries: [] }));

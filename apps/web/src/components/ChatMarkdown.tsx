@@ -481,6 +481,7 @@ function markdownServerConfigFields(config: ServerConfig | null, serverBrowser: 
     issuesEnabled: config?.environment.capabilities.issues === true,
     serverBrowser,
     isMacOS: config?.environment.platform.os === "darwin",
+    isLinux: config?.environment.platform.os === "linux",
     availableEditors: config?.availableEditors ?? NO_MARKDOWN_EDITORS,
     revealInFileManager:
       config?.shellRevealInFileManager === true && config.availableEditors.includes("file-manager")
@@ -498,6 +499,7 @@ function markdownServerConfigFieldsEqual(
     previous.issuesEnabled === next.issuesEnabled &&
     previous.serverBrowser === next.serverBrowser &&
     previous.isMacOS === next.isMacOS &&
+    previous.isLinux === next.isLinux &&
     previous.revealInFileManager === next.revealInFileManager &&
     previous.availableEditors.length === next.availableEditors.length &&
     previous.availableEditors.every((editor, index) => editor === next.availableEditors[index])
@@ -755,6 +757,7 @@ function useChatMarkdownState(
     availableEditors,
     revealInFileManager,
     isMacOS,
+    isLinux,
     serverBrowser,
   } = useAtomValue(markdownServerConfigFieldsAtom(environmentId));
   const canPreviewFiles =
@@ -784,6 +787,10 @@ function useChatMarkdownState(
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, {
     reportFailure: false,
   });
+  const listOpenWithApps = useAtomCommand(shellEnvironment.listOpenWithApps, {
+    reportFailure: false,
+  });
+  const openWithApp = useAtomCommand(shellEnvironment.openWithApp, { reportFailure: false });
   const revealFileInFileManager = (filePath: string) => {
     if (environmentId === null) {
       return Promise.resolve(
@@ -1094,12 +1101,19 @@ function useChatMarkdownState(
         findWorkspaceMatch: () => findWorkspaceFileMatch(fileLinkMeta),
       });
     const isAppBundle = isMacOS && fileLinkMeta.filePath.endsWith(".app");
-    const canOpenApp =
+    // The default app launches on the server host, so only offer it when that is this device.
+    const openWithDefaultApp =
       environmentId !== null &&
-      isAppBundle &&
       isClientHost &&
       canOperateHost &&
-      availableEditors.includes("file-manager");
+      availableEditors.includes("file-manager")
+        ? async () =>
+            openInEditor({
+              environmentId,
+              input: { cwd: (await resolveHostPath()).absolutePath, editor: "file-manager" },
+            })
+        : undefined;
+    const canOpenApp = isAppBundle && openWithDefaultApp !== undefined;
     const mediaPath = mediaSource ?? fileLinkMeta.filePath;
     const canPreviewMedia =
       mediaMimeTypeFromExtension(
@@ -1137,11 +1151,7 @@ function useChatMarkdownState(
         threadRef={threadRef}
         onOpen={
           canOpenApp
-            ? async () =>
-                openInEditor({
-                  environmentId,
-                  input: { cwd: (await resolveHostPath()).absolutePath, editor: "file-manager" },
-                })
+            ? openWithDefaultApp
             : canUseShellActions
               ? async () =>
                   openInPreferredEditor(
@@ -1149,6 +1159,7 @@ function useChatMarkdownState(
                   )
               : undefined
         }
+        onOpenWithDefaultApp={openWithDefaultApp}
         resolveDragPath={async () =>
           resolvePathLinkTarget((await resolveHostPath()).absolutePath, cwd ?? "")
         }
@@ -1176,6 +1187,24 @@ function useChatMarkdownState(
                   cwd,
                   resolveHostPath().then(({ absolutePath }) => absolutePath),
                 )
+            : undefined
+        }
+        onListOpenWithApps={
+          canUseShellActions && isLinux && environmentId !== null && !isAppBundle
+            ? async () => {
+                const path = (await resolveHostPath()).absolutePath;
+                const result = await listOpenWithApps({ environmentId, input: { path } });
+                return result._tag === "Success" ? result.value.apps : [];
+              }
+            : undefined
+        }
+        onOpenWithApp={
+          canUseShellActions && isLinux && environmentId !== null && !isAppBundle
+            ? async (appId) =>
+                openWithApp({
+                  environmentId,
+                  input: { path: (await resolveHostPath()).absolutePath, appId },
+                })
             : undefined
         }
         onOpenInBrowser={

@@ -7,6 +7,16 @@ import type { RemoteOpenResolution } from "./remoteOpen";
 const state = vi.hoisted(() => ({
   remoteOpen: { state: { mode: "local-exec" }, isResolved: true } as RemoteOpenResolution,
   openInEditor: vi.fn(async () => ({ _tag: "Success" })),
+  listOpenWithApps: vi.fn(async () => ({
+    _tag: "Success",
+    value: {
+      apps: [
+        { id: "typora.desktop", name: "Typora", isDefault: true },
+        { id: "nvim.desktop", name: "Neovim", isDefault: false },
+      ],
+    },
+  })),
+  openWithApp: vi.fn(async () => ({ _tag: "Success" })),
   openRemoteEditorUrl: vi.fn(async (_url: string) => true),
 }));
 
@@ -27,7 +37,17 @@ vi.mock(import("./state/session"), async (original) => ({
   useEnvironmentScope: () => true,
 }));
 vi.mock("./editorMenuIcons", () => ({ useEditorMenuIcons: () => new Map() }));
-vi.mock("./state/use-atom-command", () => ({ useAtomCommand: () => state.openInEditor }));
+vi.mock(import("./state/shell"), async (original) => ({
+  ...(await original()),
+  shellEnvironment: {
+    openInEditor: "openInEditor",
+    listOpenWithApps: "listOpenWithApps",
+    openWithApp: "openWithApp",
+  } as never,
+}));
+vi.mock("./state/use-atom-command", () => ({
+  useAtomCommand: (command: "openInEditor" | "listOpenWithApps" | "openWithApp") => state[command],
+}));
 vi.mock(import("./remoteOpen"), async (original) => ({
   ...(await original()),
   useRemoteOpenResolution: () => state.remoteOpen,
@@ -50,7 +70,7 @@ describe("useFileContextMenu", () => {
     state.openInEditor.mockClear();
     const menu = useFileContextMenu(BASE_TARGET.environmentId);
 
-    expect(menu.buildItems(BASE_TARGET)).toEqual([]);
+    expect(await menu.buildItems(BASE_TARGET)).toEqual([]);
     await menu.activate("open", BASE_TARGET);
     await menu.activate("editor:vscode", BASE_TARGET);
     expect(state.openInEditor).not.toHaveBeenCalled();
@@ -65,7 +85,7 @@ describe("useFileContextMenu", () => {
     state.openRemoteEditorUrl.mockClear();
     const menu = useFileContextMenu(BASE_TARGET.environmentId);
 
-    expect(menu.buildItems(BASE_TARGET)).toEqual([
+    expect(await menu.buildItems(BASE_TARGET)).toEqual([
       {
         id: "open-with",
         label: "Open with",
@@ -87,7 +107,7 @@ describe("useFileContextMenu", () => {
     state.openInEditor.mockClear();
     const menu = useFileContextMenu(BASE_TARGET.environmentId);
 
-    expect(menu.buildItems(BASE_TARGET).map((item) => item.id)).toEqual([
+    expect((await menu.buildItems(BASE_TARGET)).map((item) => item.id)).toEqual([
       "open",
       "reveal-in-folder",
       "open-with",
@@ -108,5 +128,27 @@ describe("useFileContextMenu", () => {
         },
       ],
     ]);
+  });
+
+  it("lists host apps above the editors and opens the file with the chosen one", async () => {
+    state.remoteOpen = { state: { mode: "local-exec" }, isResolved: true };
+    state.openWithApp.mockClear();
+    const menu = useFileContextMenu(BASE_TARGET.environmentId);
+
+    const openWith = (await menu.buildItems(BASE_TARGET)).find((item) => item.id === "open-with");
+    expect(openWith?.children).toEqual([
+      {
+        id: "app:typora.desktop",
+        label: "Typora",
+        detail: expect.stringMatching(/^default/),
+      },
+      { id: "app:nvim.desktop", label: "Neovim", separatorBefore: true },
+      { id: "editor:cursor", label: "Cursor", separatorBefore: true },
+    ]);
+    await menu.activate("app:nvim.desktop", BASE_TARGET);
+    expect(state.openWithApp).toHaveBeenCalledWith({
+      environmentId: BASE_TARGET.environmentId,
+      input: { path: "/workspace/project/src/index.ts", appId: "nvim.desktop" },
+    });
   });
 });

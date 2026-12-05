@@ -252,7 +252,6 @@ export default function FileBrowserPanel({
         workspaceRoot: cwd,
         isDirectory: item.kind === "directory",
       };
-      const fileMenuItems = fileContextMenu.buildItems(fileTarget);
       const canOpenPreview =
         onOpenFilePreview !== undefined &&
         entryKindsRef.current.get(relativePath) === "file" &&
@@ -260,6 +259,7 @@ export default function FileBrowserPanel({
       // The app menu owns focus; the tree's outside-click handler would dismiss it before click.
       context.close({ restoreFocus: !pointerIsFresh });
       void settlePromise(async () => {
+        const fileMenuItems = await fileContextMenu.buildItems(fileTarget);
         const clicked = await api.contextMenu.show(
           [
             ...(canOpenPreview ? [{ id: "open-preview", label: gt`Open preview` }] : []),
@@ -277,7 +277,9 @@ export default function FileBrowserPanel({
         if (clicked === null) return;
         // Open-with submenu ids are absent from the top-level item list.
         const isFileMenuAction =
-          fileMenuItems.some((entry) => entry.id === clicked) || clicked.startsWith("editor:");
+          fileMenuItems.some((entry) => entry.id === clicked) ||
+          clicked.startsWith("editor:") ||
+          clicked.startsWith("app:");
         if (isFileMenuAction) {
           await fileContextMenu.activate(clicked as FileContextMenuAction, fileTarget);
           return;

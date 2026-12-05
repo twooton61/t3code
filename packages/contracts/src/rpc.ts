@@ -101,7 +101,13 @@ import {
   AcpRegistrySetProviderInput,
   AcpRegistrySetProviderResult,
 } from "./acpRegistry.ts";
-import { ExternalLauncherError, LaunchEditorInput } from "./editor.ts";
+import {
+  ExternalLauncherError,
+  LaunchEditorInput,
+  ListOpenWithAppsInput,
+  ListOpenWithAppsResult,
+  OpenWithAppInput,
+} from "./editor.ts";
 import {
   AuthAccessStreamError,
   AuthAccessStreamEvent,
@@ -530,6 +536,8 @@ export const WS_METHODS = {
   threadsMoveWorkspace: "threads.moveWorkspace",
 
   shellOpenInEditor: "shell.openInEditor",
+  shellListOpenWithApps: "shell.listOpenWithApps",
+  shellOpenWithApp: "shell.openWithApp",
 
   filesystemBrowse: "filesystem.browse",
   workspaceListFolders: "workspace.listFolders",
@@ -1850,6 +1858,17 @@ const WsShellOpenInEditorRpc = Rpc.make(WS_METHODS.shellOpenInEditor, {
   error: Schema.Union([ExternalLauncherError, EnvironmentAuthorizationError]),
 });
 
+const WsShellListOpenWithAppsRpc = Rpc.make(WS_METHODS.shellListOpenWithApps, {
+  payload: ListOpenWithAppsInput,
+  success: ListOpenWithAppsResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsShellOpenWithAppRpc = Rpc.make(WS_METHODS.shellOpenWithApp, {
+  payload: OpenWithAppInput,
+  error: Schema.Union([ExternalLauncherError, EnvironmentAuthorizationError]),
+});
+
 const WsFilesystemGetMetadataRpc = Rpc.make(WS_METHODS.filesystemGetMetadata, {
   payload: FilesystemGetMetadataInput,
   success: FilesystemGetMetadataResult,
@@ -2872,6 +2891,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsWriteFileRpc,
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,
+  WsShellListOpenWithAppsRpc,
+  WsShellOpenWithAppRpc,
   WsFilesystemBrowseRpc,
   WsWorkspaceListFoldersRpc,
   WsWorkspaceScanFoldersRpc,

@@ -211,6 +211,8 @@ File links point to the file on the environment's machine, so moving or deleting
 
 ## Files outside the workspace
 
+To open an agent's file link outside T3 Code, `Cmd/Ctrl+Click` opens it in your editor and `Cmd/Ctrl+Shift+Click` opens it in your system's default app for that file type (only when the environment runs on this device). Issue and pull request links stay in T3 Code on `Cmd/Ctrl+Shift+Click`.
+
 Following an agent's file link to a file outside the workspace opens it read-only. External HTML files cannot load neighboring scripts, styles, or images.
 
 ## HTML and PDF files in the file viewer

@@ -12,6 +12,7 @@ import { ISSUES_PANEL_REF, PULL_REQUESTS_PANEL_REF, useRightPanelStore } from ".
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProjects } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
+import { isDefaultAppLinkActivation } from "../terminal-links";
 
 /**
  * Opens an issue link beside the thread, and says whether it did. Anything else — a host no
@@ -34,7 +35,11 @@ export function useOpenIssueLink(
 ) => boolean {
   const navigate = useNavigate();
   return (event, targetUrl, destination, trackers) => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
+    if (
+      (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) &&
+      !isDefaultAppLinkActivation(event)
+    )
+      return false;
     const resolvedThreadRef = typeof destination === "object" ? destination : threadRef;
     const resolvedPanelRef = panelRef ?? resolvedThreadRef;
     // A list page's panel ref is a placeholder, not an environment; the link names its own.

@@ -12,5 +12,13 @@ export function createShellEnvironmentAtoms<R, E>(
       label: "environment-data:shell:open-in-editor",
       tag: WS_METHODS.shellOpenInEditor,
     }),
+    listOpenWithApps: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:shell:list-open-with-apps",
+      tag: WS_METHODS.shellListOpenWithApps,
+    }),
+    openWithApp: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:shell:open-with-app",
+      tag: WS_METHODS.shellOpenWithApp,
+    }),
   };
 }

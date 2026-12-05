@@ -520,3 +520,13 @@ export function isTerminalLinkActivation(
     ? event.metaKey && !event.ctrlKey
     : event.ctrlKey && !event.metaKey;
 }
+
+/** Mod+Shift+click opens files in their OS default app; T3 Code links stay in the app. */
+export function isDefaultAppLinkActivation(
+  event: Pick<MouseEvent, "metaKey" | "ctrlKey"> & Partial<Pick<MouseEvent, "shiftKey" | "altKey">>,
+  platform?: string,
+): boolean {
+  return (
+    event.shiftKey === true && event.altKey !== true && isTerminalLinkActivation(event, platform)
+  );
+}

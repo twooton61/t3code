@@ -7,16 +7,24 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import type { ContextMenuSource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type {
+  ContextMenuItem,
+  ContextMenuSource,
+  EnvironmentId,
+  OpenWithApp,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
 import { memo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { FolderIcon } from "lucide-react";
 
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../../contextMenuSource";
 import { readLocalApi } from "../../localApi";
 import { cn } from "../../lib/utils";
 import { shouldOpenMarkdownFileLinkInEditor } from "../../markdown-links";
+import { isDefaultAppLinkActivation } from "../../terminal-links";
 import type { markdownFileCopyPaths } from "../../markdownFileHostPath";
+import { OPEN_WITH_APP_ACTION_PREFIX, openWithAppMenuItems } from "../../openWithApps";
 import { documentChipKindForFileName } from "../../pierre-icons";
 import { ContextChip } from "../ContextChip";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -49,6 +57,7 @@ interface MarkdownFileLinkProps {
   theme: "light" | "dark";
   threadRef?: ScopedThreadRef | undefined;
   onOpen?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
+  onOpenWithDefaultApp?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
   onOpenInPanel: (panelPath: string, line: number | undefined) => void;
   /** Opens the file in the thread's diff, or null when no turn changed it. */
   resolveOpenInDiff?: (() => (() => void) | null) | undefined;
@@ -62,6 +71,9 @@ interface MarkdownFileLinkProps {
   onDownload?: (() => void) | undefined;
   /** A link's own label. When set, it renders as an ordinary text link instead of a chip. */
   children?: ReactNode;
+  /** Host apps registered for the file's type, for the "Open with" submenu. */
+  onListOpenWithApps?: (() => Promise<ReadonlyArray<OpenWithApp>>) | undefined;
+  onOpenWithApp?: ((appId: string) => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
 }
 
 const MARKDOWN_FILE_LINK_CLASS_NAME = "chat-markdown-file-link";
@@ -81,6 +93,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   theme,
   threadRef,
   onOpen,
+  onOpenWithDefaultApp,
   onOpenInPanel,
   resolveOpenInDiff,
   openInEditorMenuLabel,
@@ -89,27 +102,30 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   onReveal,
   revealLabel,
   onDownload,
+  onListOpenWithApps,
+  onOpenWithApp,
   resolveCopyPaths,
   resolveDragPath,
   children,
 }: MarkdownFileLinkProps) {
   const gt = useGT();
+  const resolve = useMessages();
   const nativeDrag = useNativeFileDrag(environmentId, resolveDragPath);
   const isDirectory = useFileMetadata(environmentId, iconPath)?.kind === "directory";
-  const handleOpenInEditor = () => {
-    if (!onOpen) {
+  const runFileOpen = (
+    open: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined,
+    operation: string,
+  ) => {
+    if (!open) {
       return;
     }
     void (async () => {
       try {
-        const result = await onOpen();
+        const result = await open();
         if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
           return;
         }
-        reportMarkdownActionFailure(
-          { operation: "open-file-in-editor", target: targetPath },
-          result.cause,
-        );
+        reportMarkdownActionFailure({ operation, target: targetPath }, result.cause);
         const error = squashAtomCommandFailure(result);
         toastManager.add(
           stackedThreadToast({
@@ -119,10 +135,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
           }),
         );
       } catch (cause) {
-        reportMarkdownActionFailure(
-          { operation: "open-file-in-editor", target: targetPath },
-          cause,
-        );
+        reportMarkdownActionFailure({ operation, target: targetPath }, cause);
         toastManager.add(
           stackedThreadToast({
             type: "error",
@@ -133,6 +146,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       }
     })();
   };
+  const handleOpenInEditor = () => runFileOpen(onOpen, "open-file-in-editor");
 
   const handleOpenInFilePreview = () => {
     if (threadRef && panelPath) {
@@ -222,6 +236,57 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     })();
   };
 
+  const handleOpenWithApp = (appId: string) => {
+    if (!onOpenWithApp) {
+      return;
+    }
+    void (async () => {
+      try {
+        const result = await onOpenWithApp(appId);
+        if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
+          return;
+        }
+        reportMarkdownActionFailure(
+          { operation: "open-file-with-app", target: targetPath },
+          result.cause,
+        );
+        const error = squashAtomCommandFailure(result);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Unable to open file`,
+            description: error instanceof Error ? error.message : gt`An error occurred.`,
+          }),
+        );
+      } catch (cause) {
+        reportMarkdownActionFailure({ operation: "open-file-with-app", target: targetPath }, cause);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Unable to open file`,
+            description: cause instanceof Error ? cause.message : gt`An error occurred.`,
+          }),
+        );
+      }
+    })();
+  };
+
+  const readOpenWithItems = async (): Promise<ContextMenuItem[]> => {
+    if (!onListOpenWithApps || !onOpenWithApp || environmentId === null) return [];
+    const apps = await onListOpenWithApps().catch((cause: unknown) => {
+      reportMarkdownActionFailure({ operation: "list-open-with-apps", target: targetPath }, cause);
+      return [];
+    });
+    if (apps.length === 0) return [];
+    const children = await openWithAppMenuItems({
+      environmentId,
+      apps,
+      idFor: (appId) => `${OPEN_WITH_APP_ACTION_PREFIX}${appId}`,
+      resolve,
+    });
+    return [{ id: "open-with", label: gt`Open with`, children }];
+  };
+
   const handleCopy = (resolveValue: () => Promise<string>, title: string) => {
     const failureTitle =
       title === "Relative path" ? gt`Failed to copy relative path` : gt`Failed to copy full path`;
@@ -262,11 +327,13 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     try {
       const copyItems = markdownFileCopyMenuItems({ targetPath, workspaceRelativePath });
       const openInDiff = resolveOpenInDiff?.() ?? null;
+      const openWithItems = await readOpenWithItems();
       const clicked = await api.contextMenu.show(
         [
           ...(onOpenMedia ? ([{ id: "preview-media", label: gt`Preview media` }] as const) : []),
           ...(openInDiff ? ([{ id: "open-in-diff", label: gt`Open diff` }] as const) : []),
           ...(onOpen ? ([{ id: "open", label: openInEditorMenuLabel }] as const) : []),
+          ...openWithItems,
           ...(onOpenInBrowser
             ? ([{ id: "open-in-browser", label: gt`Open in integrated browser` }] as const)
             : []),
@@ -277,11 +344,15 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
               ] as const)
             : []),
           ...copyItems.map(({ id, label }) => ({ id, label })),
-        ] as const,
+        ],
         position,
         source,
       );
 
+      if (clicked?.startsWith(OPEN_WITH_APP_ACTION_PREFIX)) {
+        handleOpenWithApp(clicked.slice(OPEN_WITH_APP_ACTION_PREFIX.length));
+        return;
+      }
       if (clicked === "preview-media") {
         onOpenMedia?.();
         return;
@@ -354,6 +425,10 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   const handlePrimaryClick = (event: ReactMouseEvent<HTMLElement>) => {
     event.preventDefault();
     event.stopPropagation();
+    if (onOpenWithDefaultApp && isDefaultAppLinkActivation(event)) {
+      runFileOpen(onOpenWithDefaultApp, "open-file-with-default-app");
+      return;
+    }
     if (onOpen && shouldOpenMarkdownFileLinkInEditor(event)) {
       handleOpenInEditor();
       return;
@@ -476,6 +551,7 @@ function areMarkdownFileLinkPropsEqual(
     previous.threadRef === next.threadRef &&
     previous.isAppBundle === next.isAppBundle &&
     previous.onOpen === next.onOpen &&
+    previous.onOpenWithDefaultApp === next.onOpenWithDefaultApp &&
     previous.onOpenInPanel === next.onOpenInPanel &&
     previous.resolveOpenInDiff === next.resolveOpenInDiff &&
     previous.openInEditorMenuLabel === next.openInEditorMenuLabel &&
@@ -486,7 +562,9 @@ function areMarkdownFileLinkPropsEqual(
     previous.resolveDragPath === next.resolveDragPath &&
     previous.revealLabel === next.revealLabel &&
     previous.onDownload === next.onDownload &&
-    previous.children === next.children
+    previous.children === next.children &&
+    previous.onListOpenWithApps === next.onListOpenWithApps &&
+    previous.onOpenWithApp === next.onOpenWithApp
   );
 }
 

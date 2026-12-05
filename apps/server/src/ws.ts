@@ -4050,6 +4050,8 @@ export const layerWsRpc = (
             ),
           ),
         [WS_METHODS.shellOpenInEditor]: (input) => externalLauncher.launchEditor(input),
+        [WS_METHODS.shellListOpenWithApps]: (input) => externalLauncher.listOpenWithApps(input),
+        [WS_METHODS.shellOpenWithApp]: (input) => externalLauncher.launchWithApp(input),
         [WS_METHODS.filesystemGetMetadata]: (input) => workspaceFileSystem.getMetadata(input),
         [WS_METHODS.filesystemBrowse]: (input) =>
           workspaceEntries.browse(input).pipe(
