@@ -16,6 +16,7 @@ import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { isElectron } from "~/env";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
 import { useOpenIssueLink } from "~/lib/openIssueLink";
+import { useOpenRepositoryListLink } from "~/lib/openRepositoryListLink";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
 import { useDesktopHostedPreviewSessions } from "~/components/preview/usePreviewSession";
 import {
@@ -101,6 +102,7 @@ function startAnnotationThemeSync(preview: DesktopPreviewBridge): () => void {
 export function DesktopPreviewLinkCoordinator() {
   const openChangeRequest = useOpenChangeRequestLink();
   const openIssue = useOpenIssueLink();
+  const openRepositoryList = useOpenRepositoryListLink();
   const openLink = useEffectEvent(({ tabId, url, background }: DesktopPreviewOpenLinkEvent) => {
     const source = hostedBrowserSessions(
       readActivePreviewSessions(),
@@ -112,7 +114,7 @@ export function DesktopPreviewLinkCoordinator() {
       const opened =
         sourceControlClients.parseChangeRequestUrl(url) !== null
           ? openChangeRequest(event, url, source.threadRef)
-          : openIssue(event, url, source.threadRef);
+          : openIssue(event, url, source.threadRef) || openRepositoryList(url, source.threadRef);
       if (opened) return;
     }
     void openUrlInPreview({
