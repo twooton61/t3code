@@ -7,7 +7,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
-import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import {
   formatSubagentDisplayTitle,
   summarizeSubagentStatuses,
@@ -86,8 +85,10 @@ import { environmentThreadDetails, environmentThreadShells } from "../../state/t
 import { AnsweredQuestion, answeredQuestion } from "./AnsweredQuestion.tsx";
 import {
   MESSAGE_AVATAR_SIZE,
+  MESSAGE_BUBBLE_RADIUS,
   MessageEdge,
   OwnerAvatar,
+  ownerBubbleColors,
   SenderThreadAvatar,
   senderCardColors,
 } from "./MessageAuthorAvatar.tsx";
@@ -513,7 +514,7 @@ const UserMessage = memo(function UserMessage(props: {
     (message.senderThreadId
       ? scopeThreadRef(threadRef.environmentId, message.senderThreadId)
       : null);
-  const senderColors = senderCardColors(theme);
+  const bubbleColors = fromThread ? senderCardColors(theme) : own ? ownerBubbleColors(theme) : null;
   return (
     <View>
       {modelSwitch ? (
@@ -567,17 +568,16 @@ const UserMessage = memo(function UserMessage(props: {
             citations.length > 0 ||
             body.quotes.length > 0) ? (
             <View
-              layout={fromThread || own ? USER_BUBBLE_CLIP_LAYOUT : USER_BUBBLE_LAYOUT}
+              layout={bubbleColors ? USER_BUBBLE_CLIP_LAYOUT : USER_BUBBLE_LAYOUT}
               style={
-                fromThread
-                  ? { background: senderColors.background, cornerRadius: 14 }
+                bubbleColors
+                  ? { background: bubbleColors.background, cornerRadius: MESSAGE_BUBBLE_RADIUS }
                   : styles.userBubble
               }
             >
               {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
-              {fromThread ? <MessageEdge side="left" color={senderColors.rail} /> : null}
-              {own ? (
-                <MessageEdge side="right" color={themeColorWithAlpha(theme.primary, 0.6)} />
+              {bubbleColors ? (
+                <MessageEdge side={fromThread ? "left" : "right"} color={bubbleColors.rail} />
               ) : null}
               {citations.length > 0 ? (
                 <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>

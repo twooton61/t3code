@@ -1,8 +1,9 @@
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { answeredQuestion } from "./AnsweredQuestion";
 import {
-  OWN_MESSAGE_EDGE_CLASS_NAME,
+  OWN_MESSAGE_BUBBLE_CLASS_NAME,
   OwnerAvatar,
+  SENDER_THREAD_CARD_CLASS_NAME,
   SenderThreadAvatar,
 } from "./MessageAuthorAvatar";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
@@ -2566,6 +2567,8 @@ function renderFeedEntry(
           presentation.text.trim().length > 0 ||
           visibleAttachments.length + pendingBubbleAttachments.length > 0);
       const folded = foldRowId !== null;
+      const ownBubble =
+        presentation.attribution === null && mediaAttachments.length + pendingMedia.length === 0;
       return (
         <Animated.View
           // A prompt sits close to its own response; the answer's margin separates turns.
@@ -2643,14 +2646,13 @@ function renderFeedEntry(
                 className={cn(
                   "min-w-0",
                   folded
-                    ? "rounded-xl border-l-2 border-adaptive-sky-600-400 bg-adaptive-sky-500-a10-400-a10"
-                    : "rounded-[20px]",
-                  presentation.attribution === null &&
-                    mediaAttachments.length + pendingMedia.length === 0 &&
-                    OWN_MESSAGE_EDGE_CLASS_NAME,
+                    ? SENDER_THREAD_CARD_CLASS_NAME
+                    : ownBubble
+                      ? OWN_MESSAGE_BUBBLE_CLASS_NAME
+                      : "rounded-[20px]",
                 )}
                 style={{
-                  ...(folded ? null : { backgroundColor: userBubbleColor }),
+                  ...(!folded && !ownBubble ? { backgroundColor: userBubbleColor } : null),
                   maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth,
                   ...(!bubbleBodyVisible
                     ? null

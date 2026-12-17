@@ -16,6 +16,7 @@ import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 
 export const MESSAGE_AVATAR_SIZE = 28;
+export const MESSAGE_BUBBLE_RADIUS = 6;
 const RING_WIDTH = 2;
 const NO_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
 const NO_PROJECT_ATOM = Atom.make<EnvironmentProject | null>(null);
@@ -25,13 +26,18 @@ const AVATAR_LAYOUT = {
   alignItems: "center",
   justifyContent: "center",
 } as const;
-const OWNER_RING_LAYOUT = { ...AVATAR_LAYOUT, borderWidth: RING_WIDTH } as const;
-const SENDER_RING_LAYOUT = { ...AVATAR_LAYOUT, borderWidth: 1 } as const;
-const EDGE_LAYOUT = { position: "absolute", top: 0, bottom: 0, width: 2 } as const;
+const RING_LAYOUT = { ...AVATAR_LAYOUT, borderWidth: RING_WIDTH } as const;
+const EDGE_LAYOUT = { position: "absolute", top: 0, bottom: 0, width: 4 } as const;
+
+export function ownerBubbleColors(theme: Theme) {
+  const rail = theme.appearance === "dark" ? "#ff3ea5" : "#be185d";
+  return { rail, background: themeColorWithAlpha(rail, 0.13) };
+}
 
 /** The tinted card and rail that set a message from another thread apart from the owner's. */
 export function senderCardColors(theme: Theme) {
-  return { rail: theme.working, background: themeColorWithAlpha(theme.working, 0.08) };
+  const rail = theme.appearance === "dark" ? "#bd93f9" : "#6d28d9";
+  return { rail, background: themeColorWithAlpha(rail, 0.09) };
 }
 
 /** A colored strip on one inner edge; the parent clips it to its rounded corners. */
@@ -59,12 +65,10 @@ export function OwnerAvatar(props: {
   return (
     <View
       layout={
-        props.marginTop === undefined
-          ? OWNER_RING_LAYOUT
-          : { ...OWNER_RING_LAYOUT, marginTop: props.marginTop }
+        props.marginTop === undefined ? RING_LAYOUT : { ...RING_LAYOUT, marginTop: props.marginTop }
       }
       style={{
-        borderColor: themeColorWithAlpha(theme.primary, 0.6),
+        borderColor: ownerBubbleColors(theme).rail,
         cornerRadius: MESSAGE_AVATAR_SIZE / 2,
       }}
     >
@@ -87,7 +91,7 @@ export function SenderThreadAvatar(props: { readonly senderRef: ScopedThreadRef 
   );
   return (
     <View
-      layout={SENDER_RING_LAYOUT}
+      layout={RING_LAYOUT}
       style={{
         background: colors.background,
         borderColor: colors.rail,

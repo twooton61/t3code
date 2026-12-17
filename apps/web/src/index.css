@@ -294,6 +294,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-background: var(--background);
   --color-message: var(--message-surface);
   --color-message-foreground: var(--contrast-message-foreground);
+  --color-message-owner-accent: var(--message-owner-accent);
+  --color-message-thread-accent: var(--message-thread-accent);
+  --color-message-question-accent: var(--message-question-accent);
   --color-message-action: var(--message-action);
   --color-message-action-foreground: var(--message-action-foreground);
   --color-message-action-hover: var(--message-action-hover);
@@ -1244,6 +1247,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   /* One step past the accent, so a user turn stands off the near-white canvas. */
   --message-surface: color-mix(in srgb, var(--color-zinc-200) 55%, var(--color-zinc-100));
   --message-foreground: var(--foreground);
+  --message-owner-accent: #be185d;
+  --message-thread-accent: #6d28d9;
+  --message-question-accent: #15803d;
   --message-action: var(--primary);
   --message-action-foreground: var(--primary-foreground);
   --message-action-hover: color-mix(in srgb, var(--primary) 90%, var(--background));
@@ -1313,6 +1319,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --accent-foreground: var(--color-neutral-100);
     /* A user turn sits above the composer tone, level with the selected sidebar row. */
     --message-surface: color-mix(in srgb, var(--color-neutral-950) 92%, var(--color-white));
+    --message-owner-accent: #ff3ea5;
+    --message-thread-accent: #bd93f9;
+    --message-question-accent: #50fa7b;
     --error: color-mix(in srgb, var(--color-red-500) 90%, var(--color-white));
     --error-foreground: var(--color-red-400);
     --tool-error-icon: #fca5a5;

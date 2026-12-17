@@ -8,7 +8,7 @@ import { use } from "react";
 
 import { useAssetUrls } from "../../assets/assetUrls";
 import { cn } from "~/lib/utils";
-import { OWN_MESSAGE_EDGE_CLASS_NAME, OwnerAvatar } from "./MessageAuthorAvatar";
+import { OWN_MESSAGE_BUBBLE_CLASS_NAME, OwnerAvatar } from "./MessageAuthorAvatar";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
 import { TimelineRowCtx, type TimelineWorkEntry } from "./timelineRowContext";
 
@@ -52,7 +52,7 @@ export function AnsweredQuestionRow({
         return (
           <div key={questionId} className="flex flex-col gap-2">
             {questionText ? (
-              <div className="max-w-[80%] self-start rounded-lg border border-border px-3 py-2 text-sm">
+              <div className="max-w-[80%] self-start rounded-md border border-message-question-accent/30 bg-message-question-accent/5 px-3 py-2 text-sm">
                 <p className="text-2xs font-medium tracking-wide text-muted-foreground uppercase">
                   <T>Question</T>
                 </p>
@@ -73,12 +73,7 @@ export function AnsweredQuestionRow({
                       <T>You answered</T>
                     </span>
                   </div>
-                  <div
-                    className={cn(
-                      "max-w-[80%] rounded-2xl bg-message p-3 text-sm text-message-foreground",
-                      OWN_MESSAGE_EDGE_CLASS_NAME,
-                    )}
-                  >
+                  <div className={cn("max-w-[80%] p-3 text-sm", OWN_MESSAGE_BUBBLE_CLASS_NAME)}>
                     {answerText ? (
                       <p className="whitespace-pre-wrap select-text">{answerText}</p>
                     ) : null}

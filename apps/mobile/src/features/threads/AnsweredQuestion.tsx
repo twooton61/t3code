@@ -10,7 +10,7 @@ import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
-import { OWN_MESSAGE_EDGE_CLASS_NAME, OwnerAvatar } from "./MessageAuthorAvatar";
+import { OWN_MESSAGE_BUBBLE_CLASS_NAME, OwnerAvatar } from "./MessageAuthorAvatar";
 import { AnswerFile } from "./QuestionAnswerHistory";
 
 export function answeredQuestion(activity: ThreadFeedActivity | undefined) {
@@ -48,7 +48,7 @@ export function AnsweredQuestion(props: {
         return (
           <View key={questionId} className="gap-2">
             {questionText ? (
-              <View className="max-w-[85%] self-start rounded-xl border border-border px-3 py-2">
+              <View className="max-w-[85%] self-start rounded-md border border-adaptive-emerald-600-400/30 bg-adaptive-emerald-600-400/5 px-3 py-2">
                 <Text className="font-t3-medium text-2xs uppercase tracking-wide text-foreground-muted">
                   <T>Question</T>
                 </Text>
@@ -66,13 +66,10 @@ export function AnsweredQuestion(props: {
                     <T>You answered</T>
                   </Text>
                   <View
-                    className={cn(
-                      "max-w-[85%] gap-2 rounded-[20px] bg-user-bubble px-3.5 py-2.5",
-                      OWN_MESSAGE_EDGE_CLASS_NAME,
-                    )}
+                    className={cn("max-w-[85%] gap-2 px-3.5 py-2.5", OWN_MESSAGE_BUBBLE_CLASS_NAME)}
                   >
                     {answerText ? (
-                      <Text selectable className="text-sm text-user-bubble-foreground">
+                      <Text selectable className="text-sm text-foreground">
                         {answerText}
                       </Text>
                     ) : null}

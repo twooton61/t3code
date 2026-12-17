@@ -67,8 +67,9 @@ import {
 } from "./SnapShotAttachmentDetails";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
 import {
-  OWN_MESSAGE_EDGE_CLASS_NAME,
+  OWN_MESSAGE_BUBBLE_CLASS_NAME,
   OwnerAvatar,
+  SENDER_THREAD_CARD_CLASS_NAME,
   SenderThreadAvatar,
 } from "./MessageAuthorAvatar";
 import { MessageCopyButton } from "./MessageCopyButton";
@@ -1033,6 +1034,8 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     </div>
   );
   const ownMessage = userMessage.attribution === null;
+  const hasTextBubble = !mediaOnly && !fileCardsOnly && !audioOnly;
+  const ownTextBubble = ownMessage && hasTextBubble;
   return (
     <div className={cn("flex items-start gap-2", !folded && "flex-row-reverse")}>
       {folded ? (
@@ -1104,16 +1107,17 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         <div
           className={cn(
             "relative min-w-0 max-w-[80%] rounded-2xl text-message-foreground",
-            (mediaAboveText || filesAboveText || row.groupedWithPrevious) && "rounded-tr-md",
-            row.groupedWithNext && "rounded-br-md",
             BUBBLE_CHIP_CLASS_NAME,
             userMessage.attribution === "guest"
               ? guestBubbleClassName(false)
               : folded
-                ? "rounded-lg border-s-2 border-info bg-info/8"
-                : !mediaOnly && !fileCardsOnly && !audioOnly && "bg-message",
-            ownMessage && !mediaOnly && !fileCardsOnly && !audioOnly && OWN_MESSAGE_EDGE_CLASS_NAME,
-            !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "p-3",
+                ? SENDER_THREAD_CARD_CLASS_NAME
+                : hasTextBubble && (ownTextBubble ? OWN_MESSAGE_BUBBLE_CLASS_NAME : "bg-message"),
+            !folded &&
+              (mediaAboveText || filesAboveText || row.groupedWithPrevious) &&
+              (ownTextBubble ? "rounded-tr-sm" : "rounded-tr-md"),
+            !folded && row.groupedWithNext && (ownTextBubble ? "rounded-br-sm" : "rounded-br-md"),
+            !folded && hasTextBubble && "p-3",
             folded && expanded && "w-full",
           )}
           data-user-message-bubble=""

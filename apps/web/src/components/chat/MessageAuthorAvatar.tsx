@@ -9,8 +9,10 @@ import { serverEnvironment } from "../../state/server";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { cn } from "~/lib/utils";
 
-/** Marks the user's own bubbles so they never read like another agent's message. */
-export const OWN_MESSAGE_EDGE_CLASS_NAME = "border-e-2 border-primary/60";
+export const OWN_MESSAGE_BUBBLE_CLASS_NAME =
+  "rounded-md border-e-4 border-message-owner-accent bg-message-owner-accent/13 text-foreground";
+export const SENDER_THREAD_CARD_CLASS_NAME =
+  "rounded-md border-s-4 border-message-thread-accent bg-message-thread-accent/9 text-foreground";
 
 const AVATAR_CLASS_NAME = "size-7 shrink-0 rounded-full";
 
@@ -35,7 +37,7 @@ export function OwnerAvatar({
       src={avatar}
       alt=""
       aria-hidden
-      className={cn(AVATAR_CLASS_NAME, "object-cover ring-2 ring-primary/60", className)}
+      className={cn(AVATAR_CLASS_NAME, "object-cover ring-2 ring-message-owner-accent", className)}
     />
   );
 }
@@ -54,7 +56,7 @@ export function SenderThreadAvatar({
       aria-hidden
       className={cn(
         AVATAR_CLASS_NAME,
-        "flex items-center justify-center bg-info/10 text-info-foreground ring-1 ring-info/50",
+        "flex items-center justify-center bg-message-thread-accent/9 text-message-thread-accent ring-2 ring-message-thread-accent",
       )}
     >
       {project ? (

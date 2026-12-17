@@ -11,7 +11,12 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { MessageEdge, OwnerAvatar } from "./MessageAuthorAvatar.tsx";
+import {
+  MESSAGE_BUBBLE_RADIUS,
+  MessageEdge,
+  OwnerAvatar,
+  ownerBubbleColors,
+} from "./MessageAuthorAvatar.tsx";
 
 const OUTER_LAYOUT = {
   paddingLeft: 16,
@@ -67,6 +72,8 @@ export function AnsweredQuestion(props: {
   const m = useMessages();
   const answer = answeredQuestion(props.activity);
   if (!answer) return null;
+  const answerColors = ownerBubbleColors(theme);
+  const questionColor = theme.appearance === "dark" ? "#50fa7b" : "#15803d";
   const questions = userInputRequestQuestions(props.activity.projectedItem.item);
   const questionIds = [
     ...new Set([
@@ -91,7 +98,11 @@ export function AnsweredQuestion(props: {
             {questionText ? (
               <View
                 layout={QUESTION_LAYOUT}
-                style={{ borderColor: theme.border, cornerRadius: 12 }}
+                style={{
+                  borderColor: themeColorWithAlpha(questionColor, 0.3),
+                  background: themeColorWithAlpha(questionColor, 0.05),
+                  cornerRadius: MESSAGE_BUBBLE_RADIUS,
+                }}
               >
                 <Text fontSize={11} fontWeight="medium" color={theme.muted}>
                   {m(msg("Question"))}
@@ -115,16 +126,19 @@ export function AnsweredQuestion(props: {
                   </Text>
                   <View
                     layout={ANSWER_BUBBLE_LAYOUT}
-                    style={{ background: theme.userBubble, cornerRadius: 20 }}
+                    style={{
+                      background: answerColors.background,
+                      cornerRadius: MESSAGE_BUBBLE_RADIUS,
+                    }}
                   >
-                    <MessageEdge side="right" color={themeColorWithAlpha(theme.primary, 0.6)} />
+                    <MessageEdge side="right" color={answerColors.rail} />
                     {answerText ? (
-                      <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
+                      <Text fontSize={16} lineHeight={22} color={theme.foreground}>
                         {answerText}
                       </Text>
                     ) : null}
                     {fileNames.map((name) => (
-                      <Text key={name} fontSize={14} color={theme.userBubbleForeground}>
+                      <Text key={name} fontSize={14} color={theme.foreground}>
                         {name}
                       </Text>
                     ))}

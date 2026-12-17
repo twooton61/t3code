@@ -11,7 +11,10 @@ import { useProject, useQuietThreadShell } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 
 export const MESSAGE_AVATAR_SIZE = 28;
-export const OWN_MESSAGE_EDGE_CLASS_NAME = "border-r-2 border-primary/60";
+export const OWN_MESSAGE_BUBBLE_CLASS_NAME =
+  "rounded-md border-r-4 border-adaptive-rose-600-400 bg-adaptive-rose-600-400/13";
+export const SENDER_THREAD_CARD_CLASS_NAME =
+  "rounded-md border-l-4 border-adaptive-violet-600-400 bg-adaptive-violet-600-400/9";
 
 /** The server owner's avatar; `placeholder` keeps the column when a grouped message omits it. */
 export function OwnerAvatar(props: {
@@ -26,7 +29,10 @@ export function OwnerAvatar(props: {
   }
   return (
     <View
-      className={cn("overflow-hidden rounded-full border-2 border-primary/60", props.className)}
+      className={cn(
+        "overflow-hidden rounded-full border-2 border-adaptive-rose-600-400",
+        props.className,
+      )}
       style={{ width: MESSAGE_AVATAR_SIZE, height: MESSAGE_AVATAR_SIZE }}
     >
       <Image
@@ -47,7 +53,7 @@ export function SenderThreadAvatar(props: { readonly senderRef: ScopedThreadRef 
   );
   return (
     <View
-      className="items-center justify-center rounded-full border border-adaptive-sky-600-400 bg-adaptive-sky-500-a10-400-a10"
+      className="items-center justify-center rounded-full border-2 border-adaptive-violet-600-400 bg-adaptive-violet-600-400/9"
       style={{ width: MESSAGE_AVATAR_SIZE, height: MESSAGE_AVATAR_SIZE }}
     >
       {project ? (
@@ -64,7 +70,7 @@ export function SenderThreadAvatar(props: { readonly senderRef: ScopedThreadRef 
           name="bubble.left.and.bubble.right"
           size={13}
           weight="medium"
-          tintColorClassName="accent-adaptive-sky-600-400"
+          tintColorClassName="accent-adaptive-violet-600-400"
           type="monochrome"
         />
       )}
