@@ -253,6 +253,8 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`quota`,
             msg({ context: "settings search keyword" })`percent`,
             msg({ context: "settings search keyword" })`theme`,
+            msg({ context: "settings search keyword" })`avatar`,
+            msg({ context: "settings search keyword" })`profile picture`,
             msg({ context: "settings search keyword" })`dark mode`,
             msg({ context: "settings search keyword" })`light mode`,
             msg({ context: "settings search keyword" })`colors`,

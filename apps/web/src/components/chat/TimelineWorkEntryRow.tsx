@@ -1,5 +1,6 @@
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
+import { AnsweredQuestionRow } from "./AnsweredQuestionRow";
 import {
   getQuestionAnswerPreview,
   getQuestionAnswerText,
@@ -346,6 +347,10 @@ type WorkEntryRowProps = {
 };
 
 export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {
+  const answer = props.workEntry.questionAnswer;
+  if (answer && hasQuestionAnswer(answer)) {
+    return <AnsweredQuestionRow workEntry={props.workEntry} answer={answer} />;
+  }
   const item = props.workEntry.projectedItem?.item;
   const childThreadId =
     item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;

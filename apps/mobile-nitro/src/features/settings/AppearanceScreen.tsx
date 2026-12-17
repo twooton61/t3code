@@ -36,6 +36,7 @@ import {
 } from "../../state/preferences.logic.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
+import { UserAvatarSection } from "./UserAvatarSection.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import {
   isSystemColorsAvailable,
@@ -613,6 +614,8 @@ export function AppearanceScreen() {
           </View>
         ))}
       </View>
+
+      <UserAvatarSection key="avatar" />
 
       {Platform.OS === "android" ? (
         <GroupedSection

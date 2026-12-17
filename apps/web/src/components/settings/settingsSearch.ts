@@ -407,6 +407,12 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "user-avatar",
+    title: msg("Your avatar"),
+    to: "/settings/appearance",
+    searchTerms: [msg("profile picture photo image me messages identity")],
+  },
+  {
     id: "chat-width",
     title: msg("Chat width"),
     to: "/settings/appearance",

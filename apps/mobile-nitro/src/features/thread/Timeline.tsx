@@ -5,7 +5,9 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
+import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import {
   formatSubagentDisplayTitle,
   summarizeSubagentStatuses,
@@ -79,7 +81,16 @@ import type { DetailRoutes } from "../../routes.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
+import { AnsweredQuestion, answeredQuestion } from "./AnsweredQuestion.tsx";
+import {
+  MESSAGE_AVATAR_SIZE,
+  MessageEdge,
+  OwnerAvatar,
+  SenderThreadAvatar,
+  senderCardColors,
+} from "./MessageAuthorAvatar.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -270,6 +281,24 @@ const USER_OUTER_LAYOUT = {
   alignItems: "flex-end",
   gap: 6,
 } as const;
+// The avatar and its gap take the column's inset, so bubbles keep USER_OUTER_LAYOUT's width.
+const AVATAR_SPACE = MESSAGE_AVATAR_SIZE + 8;
+const USER_ROW_LAYOUT = {
+  ...USER_OUTER_LAYOUT,
+  paddingLeft: 56 - AVATAR_SPACE,
+  flexDirection: "row-reverse",
+  alignItems: "flex-start",
+  gap: 8,
+} as const;
+const USER_PLAIN_ROW_LAYOUT = { ...USER_ROW_LAYOUT, paddingLeft: 56 } as const;
+const THREAD_ROW_LAYOUT = {
+  ...USER_ROW_LAYOUT,
+  paddingLeft: 16,
+  paddingRight: 56 - AVATAR_SPACE,
+  flexDirection: "row",
+} as const;
+const USER_COLUMN_LAYOUT = { flex: 1, alignItems: "flex-end", gap: 6 } as const;
+const THREAD_COLUMN_LAYOUT = { ...USER_COLUMN_LAYOUT, alignItems: "flex-start" } as const;
 const USER_ATTRIBUTION_LAYOUT = { marginRight: 4 } as const;
 const USER_BUBBLE_LAYOUT = {
   gap: 8,
@@ -284,6 +313,7 @@ const USER_META_LAYOUT = {
   gap: 4,
   marginRight: 2,
 } as const;
+const USER_BUBBLE_CLIP_LAYOUT = { ...USER_BUBBLE_LAYOUT, overflow: "hidden" } as const;
 const ASSISTANT_META_LAYOUT = { flexDirection: "row", alignItems: "center", gap: 4 } as const;
 const ASSISTANT_OUTER_META = {
   paddingLeft: 16,
@@ -429,6 +459,9 @@ const UserMessage = memo(function UserMessage(props: {
   // The column right of USER_OUTER_LAYOUT's 56 pt inset.
   const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40);
   const bubbleViews = useState(() => new Map<string, NativeView>())[0];
+  const ownerAvatar = useAtomValue(
+    serverEnvironment.settingsValueAtom(threadRef.environmentId),
+  )?.userAvatar;
   if (isThreadMoveMessage(message)) {
     return (
       <ThreadMovedDivider
@@ -472,6 +505,15 @@ const UserMessage = memo(function UserMessage(props: {
       : // A referenced file reads as a plain label in the text, so its card stays to open it.
         attachments.filter((attachment) => !(standaloneMedia && isMediaAttachment(attachment)));
   const bubbleImages = bubbleAttachments.filter(isImageAttachment);
+  const fromThread = presentation.attribution === "agent";
+  const own = presentation.attribution === null;
+  // A linked environment's agent sent it from a thread there.
+  const senderRef =
+    message.linkedSender ??
+    (message.senderThreadId
+      ? scopeThreadRef(threadRef.environmentId, message.senderThreadId)
+      : null);
+  const senderColors = senderCardColors(theme);
   return (
     <View>
       {modelSwitch ? (
@@ -480,114 +522,140 @@ const UserMessage = memo(function UserMessage(props: {
           modelSwitch={modelSwitch}
         />
       ) : null}
-      <View layout={USER_OUTER_LAYOUT}>
-        {presentation.attribution === "t3code" ? (
-          <Text
-            fontSize={11}
-            fontWeight="medium"
-            color={theme.muted}
-            layout={USER_ATTRIBUTION_LAYOUT}
-          >
-            {m(msg("Sent by T3 Code"))}
-          </Text>
-        ) : presentation.attribution === "guest" ? (
-          <GuestMessageName name={presentation.guestName ?? m(msg("Guest"))} />
+      <View
+        layout={
+          fromThread
+            ? THREAD_ROW_LAYOUT
+            : own && ownerAvatar
+              ? USER_ROW_LAYOUT
+              : USER_PLAIN_ROW_LAYOUT
+        }
+      >
+        {fromThread ? (
+          <SenderThreadAvatar senderRef={senderRef} />
+        ) : own ? (
+          <OwnerAvatar environmentId={threadRef.environmentId} />
         ) : null}
-        {media.length > 0 ? (
-          <UserMessageMedia threadRef={threadRef} attachments={media} maxWidth={mediaWidth} />
-        ) : null}
-        {fileCards?.map((attachment) => (
-          <AttachmentFileCard
-            key={attachment.id}
-            threadRef={threadRef}
-            attachment={attachment}
-            maxWidth={mediaWidth}
-            download
-          />
-        ))}
-        {fileCards === null &&
-        (text.length > 0 ||
-          bubbleAttachments.length > 0 ||
-          citations.length > 0 ||
-          body.quotes.length > 0) ? (
-          <View layout={USER_BUBBLE_LAYOUT} style={styles.userBubble}>
-            {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
-            {citations.length > 0 ? (
-              <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                {citations.map((match) => (
-                  <Pressable
-                    key={`${match.start}:${match.end}`}
-                    onPress={() => openAssistantCitationSheet({ citation: match.citation })}
-                    layout={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 4,
-                      paddingLeft: 8,
-                      paddingRight: 8,
-                      paddingTop: 4,
-                      paddingBottom: 4,
-                    }}
-                    style={{
-                      background: `${theme.userBubbleForeground}20`,
-                      cornerRadius: 10,
-                    }}
-                  >
-                    <Icon name="text.bubble" size={11} color={theme.userBubbleForeground} />
-                    <Text
-                      fontSize={12}
-                      fontWeight="medium"
-                      color={theme.userBubbleForeground}
-                      numberOfLines={1}
-                      iosRenderer="label"
+        <View layout={fromThread ? THREAD_COLUMN_LAYOUT : USER_COLUMN_LAYOUT}>
+          {presentation.attribution === "t3code" ? (
+            <Text
+              fontSize={11}
+              fontWeight="medium"
+              color={theme.muted}
+              layout={USER_ATTRIBUTION_LAYOUT}
+            >
+              {m(msg("Sent by T3 Code"))}
+            </Text>
+          ) : presentation.attribution === "guest" ? (
+            <GuestMessageName name={presentation.guestName ?? m(msg("Guest"))} />
+          ) : null}
+          {media.length > 0 ? (
+            <UserMessageMedia threadRef={threadRef} attachments={media} maxWidth={mediaWidth} />
+          ) : null}
+          {fileCards?.map((attachment) => (
+            <AttachmentFileCard
+              key={attachment.id}
+              threadRef={threadRef}
+              attachment={attachment}
+              maxWidth={mediaWidth}
+              download
+            />
+          ))}
+          {fileCards === null &&
+          (text.length > 0 ||
+            bubbleAttachments.length > 0 ||
+            citations.length > 0 ||
+            body.quotes.length > 0) ? (
+            <View
+              layout={fromThread || own ? USER_BUBBLE_CLIP_LAYOUT : USER_BUBBLE_LAYOUT}
+              style={
+                fromThread
+                  ? { background: senderColors.background, cornerRadius: 14 }
+                  : styles.userBubble
+              }
+            >
+              {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
+              {fromThread ? <MessageEdge side="left" color={senderColors.rail} /> : null}
+              {own ? (
+                <MessageEdge side="right" color={themeColorWithAlpha(theme.primary, 0.6)} />
+              ) : null}
+              {citations.length > 0 ? (
+                <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                  {citations.map((match) => (
+                    <Pressable
+                      key={`${match.start}:${match.end}`}
+                      onPress={() => openAssistantCitationSheet({ citation: match.citation })}
+                      layout={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 4,
+                        paddingLeft: 8,
+                        paddingRight: 8,
+                        paddingTop: 4,
+                        paddingBottom: 4,
+                      }}
+                      style={{
+                        background: `${theme.userBubbleForeground}20`,
+                        cornerRadius: 10,
+                      }}
                     >
-                      {assistantCitationLabel(match.citation)}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            ) : null}
-            {bubbleAttachments.map((attachment) =>
-              isImageAttachment(attachment) ? (
-                <AttachmentImage
-                  key={attachment.id}
-                  threadRef={threadRef}
-                  attachment={attachment}
-                  gallery={bubbleImages}
-                  views={bubbleViews}
-                  size={
-                    inlineAttachmentIds.size > 0
-                      ? { width: 96, height: 96 }
-                      : { width: mediaWidth - 28, height: Math.round((mediaWidth - 28) / 1.3) }
-                  }
-                  cornerRadius={14}
-                  background={`${theme.userBubbleForeground}26`}
-                />
-              ) : (
-                <AttachmentFileCard
-                  key={attachment.id}
-                  threadRef={threadRef}
-                  attachment={attachment}
-                  maxWidth={mediaWidth - 28}
-                />
-              ),
-            )}
-            {markdown !== null ? (
-              <MessageMarkdown threadRef={threadRef} text={markdown} variant="userBubble" />
-            ) : text.length > 0 ? (
-              <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
-                {shown}
-              </Text>
-            ) : null}
-            {body.quotes.map(({ record, start }) => (
-              <FileQuoteCard key={start} record={record} />
-            ))}
+                      <Icon name="text.bubble" size={11} color={theme.userBubbleForeground} />
+                      <Text
+                        fontSize={12}
+                        fontWeight="medium"
+                        color={theme.userBubbleForeground}
+                        numberOfLines={1}
+                        iosRenderer="label"
+                      >
+                        {assistantCitationLabel(match.citation)}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
+              {bubbleAttachments.map((attachment) =>
+                isImageAttachment(attachment) ? (
+                  <AttachmentImage
+                    key={attachment.id}
+                    threadRef={threadRef}
+                    attachment={attachment}
+                    gallery={bubbleImages}
+                    views={bubbleViews}
+                    size={
+                      inlineAttachmentIds.size > 0
+                        ? { width: 96, height: 96 }
+                        : { width: mediaWidth - 28, height: Math.round((mediaWidth - 28) / 1.3) }
+                    }
+                    cornerRadius={14}
+                    background={`${theme.userBubbleForeground}26`}
+                  />
+                ) : (
+                  <AttachmentFileCard
+                    key={attachment.id}
+                    threadRef={threadRef}
+                    attachment={attachment}
+                    maxWidth={mediaWidth - 28}
+                  />
+                ),
+              )}
+              {markdown !== null ? (
+                <MessageMarkdown threadRef={threadRef} text={markdown} variant="userBubble" />
+              ) : text.length > 0 ? (
+                <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
+                  {shown}
+                </Text>
+              ) : null}
+              {body.quotes.map(({ record, start }) => (
+                <FileQuoteCard key={start} record={record} />
+              ))}
+            </View>
+          ) : null}
+          <View layout={USER_META_LAYOUT}>
+            <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+              {formatMessageTime(message.createdAt)}
+            </Text>
+            {text.length > 0 ? <CopyButton text={shown} /> : null}
           </View>
-        ) : null}
-        <View layout={USER_META_LAYOUT}>
-          <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-            {formatMessageTime(message.createdAt)}
-          </Text>
-          {text.length > 0 ? <CopyButton text={shown} /> : null}
         </View>
       </View>
     </View>
@@ -1579,6 +1647,9 @@ const ActivityGroup = memo(function ActivityGroup(props: {
         active={props.row.compactionActive}
       />
     );
+  }
+  if (entry.activities.length === 1 && answeredQuestion(first)) {
+    return <AnsweredQuestion environmentId={threadRef.environmentId} activity={first} />;
   }
   return (
     <View layout={entry.continuesWorkLog ? ACTIVITY_GROUP_CONT : ACTIVITY_GROUP_END}>

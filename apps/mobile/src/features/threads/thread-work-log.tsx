@@ -10,6 +10,7 @@ import {
   WorkLogPressable,
 } from "./work-log-layout";
 import { QuestionAnswerHistory } from "./QuestionAnswerHistory";
+import { AnsweredQuestion, answeredQuestion } from "./AnsweredQuestion";
 import { McpSignInSheet, type McpSignInTarget } from "./McpSignInSheet";
 import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";
 import {
@@ -543,6 +544,11 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
 
   if (props.activities.length === 0) {
     return null;
+  }
+
+  const onlyActivity = props.activities.length === 1 ? props.activities[0] : undefined;
+  if (onlyActivity && answeredQuestion(onlyActivity)) {
+    return <AnsweredQuestion environmentId={props.environmentId} activity={onlyActivity} />;
   }
 
   const plan = props.activities[0]?.projectedItem.item;
